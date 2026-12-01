@@ -1,0 +1,96 @@
+/**
+ * Room-code helpers and the small contract shared by the online lobby, the
+ * Ably client and the token endpoint.
+ *
+ * Codes are five characters from an unambiguous alphabet, so they survive
+ * being read out loud or typed with one hand.
+ */
+
+export const ROOM_CODE_LENGTH = 5;
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export const CHANNEL_PREFIX = "tactix-dama";
+
+/** The host always plays Player 1 and creates the room. */
+export type RoomRole = "host" | "guest";
+
+export type StoredRoom = { code: string; role: RoomRole };
+
+const STORAGE_KEY = "tactix:dama-room";
+
+export function createRoomCode(): string {
+  const bytes = new Uint8Array(ROOM_CODE_LENGTH);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(
+    bytes,
+    (byte) => CODE_ALPHABET[byte % CODE_ALPHABET.length],
+  ).join("");
+}
+
+export function normalizeRoomCode(input: string): string {
+  return input
+    .toUpperCase()
+    .split("")
+    .filter((char) => CODE_ALPHABET.includes(char))
+    .join("")
+    .slice(0, ROOM_CODE_LENGTH);
+}
+
+export function isValidRoomCode(code: string): boolean {
+  return (
+    code.length === ROOM_CODE_LENGTH &&
+    code.split("").every((char) => CODE_ALPHABET.includes(char))
+  );
+}
+
+export function roomChannelName(code: string): string {
+  return `${CHANNEL_PREFIX}:${code}`;
+}
+
+/** Presence payload each player announces when they enter a room. */
+export type RoomPresence = { role: RoomRole };
+
+export function readPresenceRole(data: unknown): RoomRole | null {
+  if (!data || typeof data !== "object") return null;
+  const role = (data as Partial<RoomPresence>).role;
+  return role === "host" || role === "guest" ? role : null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Session persistence, so a refresh does not drop an online game      */
+/* ------------------------------------------------------------------ */
+
+export function readStoredRoom(): StoredRoom | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredRoom>;
+    if (
+      typeof parsed.code !== "string" ||
+      !isValidRoomCode(parsed.code) ||
+      (parsed.role !== "host" && parsed.role !== "guest")
+    ) {
+      return null;
+    }
+    return { code: parsed.code, role: parsed.role };
+  } catch {
+    return null;
+  }
+}
+
+export function storeRoom(room: StoredRoom | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (room) window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(room));
+    else window.sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Private-mode storage failures are not worth interrupting a game for.
+  }
+}

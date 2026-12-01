@@ -1,7 +1,7 @@
 "use client";
 
 import { Circle, X } from "lucide-react";
-import type { Cell, Player } from "@/utils/gameLogic";
+import type { Cell, Player } from "@/utils/games/tic-tac-toe";
 
 type MarkProps = {
   player: Player;

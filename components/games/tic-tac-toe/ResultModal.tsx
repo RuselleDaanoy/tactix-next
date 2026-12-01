@@ -1,9 +1,9 @@
 "use client";
 
 import { ArrowRight, Crown } from "lucide-react";
-import { Mark } from "@/components/Square";
-import type { Scores } from "@/components/ScoreBoard";
-import type { Player } from "@/utils/gameLogic";
+import { Mark } from "@/components/games/tic-tac-toe/Square";
+import type { Scores } from "@/components/games/tic-tac-toe/ScoreBoard";
+import type { Player } from "@/utils/games/tic-tac-toe";
 
 type ResultModalProps = {
   winner: Player | null;

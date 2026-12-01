@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TACTIX — Tic-Tac-Toe Arena",
+  title: "TACTIX — Tic-Tac-Toe & Filipino Dama",
   description:
-    "A sharp, two-player tic-tac-toe arena with a live scoreboard, winning celebrations, and an infinity mode.",
+    "A sharp two-game arena: classic tic-tac-toe with a live scoreboard, and Filipino Dama on an 8×8 board with forced longest captures, promotable pawns, rooks and horses, an AI opponent, and online rooms you join by code.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

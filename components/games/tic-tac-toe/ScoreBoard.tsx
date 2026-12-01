@@ -1,7 +1,7 @@
 "use client";
 
-import { Mark } from "@/components/Square";
-import type { Player } from "@/utils/gameLogic";
+import { Mark } from "@/components/games/tic-tac-toe/Square";
+import type { Player } from "@/utils/games/tic-tac-toe";
 
 export type Scores = {
   X: number;

@@ -1,7 +1,7 @@
 "use client";
 
-import Square from "@/components/Square";
-import type { Board as BoardState, Player, WinningLine } from "@/utils/gameLogic";
+import Square from "@/components/games/tic-tac-toe/Square";
+import type { Board as BoardState, Player, WinningLine } from "@/utils/games/tic-tac-toe";
 
 type BoardProps = {
   board: BoardState;
