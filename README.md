@@ -1,192 +1,246 @@
+<div align="center">
+
+![TACTIX — tic-tac-toe and Filipino Dama](./public/tactix-banner.png)
+
 # TACTIX.
 
-A sharp two-game arena. Play classic tic-tac-toe on a 3×3 grid, or switch to Filipino Dama on an 8×8 chessboard with forced longest captures and flying kings. Dama games run locally, against the bot, or online in a private room you share with a five-character code. A top bar switches between games.
+**Two games. One sharp arena.**
 
-## Live game
+Tic-tac-toe with a live series score, and Filipino Dama with forced captures,
+flying kings, an AI opponent, and private online rooms.
 
-**[Play TACTIX live →](https://tactix-next.vercel.app)**
+[![Play live](https://img.shields.io/badge/PLAY_LIVE-tactix--next.vercel.app-0f9d6e?style=flat-square&labelColor=101214)](https://tactix-next.vercel.app)
+[![Next.js](https://img.shields.io/badge/Next.js_16-101214?style=flat-square&logo=nextdotjs&logoColor=white)](https://nextjs.org)
+[![React](https://img.shields.io/badge/React_19-101214?style=flat-square&logo=react&logoColor=white)](https://react.dev)
+[![TypeScript](https://img.shields.io/badge/TypeScript_5-101214?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS_4-101214?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com)
+[![Ably](https://img.shields.io/badge/Ably-101214?style=flat-square&logo=ably&logoColor=white)](https://ably.com)
 
-`https://tactix-next.vercel.app`
+[Play TACTIX →](https://tactix-next.vercel.app) · [Tic-tac-toe](#tic-tac-toe) · [Filipino Dama](#filipino-dama) · [Features](#features) · [Under the hood](#under-the-hood)
 
-## Screenshot
+</div>
 
-![TACTIX desktop layout with the board, series scoreboard, and briefing panel](./public/tactix-screenshot.png)
+---
 
-_Desktop view: the 3×3 board and scoreboard on the left, with the in-app briefing panel on the right._
+## Two games, one arena
 
-## Tic-tac-toe — how it works
+TACTIX is a small, opinionated arcade. A top bar swaps between a 3×3 duel and a
+full 8×8 Dama board, and each game owns its own state — switch games and you get
+a clean slate on the other side.
 
-Tic-tac-toe in TACTIX is a local two-player game. The board is a nine-cell array, and players alternate turns starting with **X**. After every placement the game checks all eight winning lines — three rows, three columns, and two diagonals.
+- **Tic-tac-toe** — a local two-player duel with automatic round advance, an
+  optional infinity mode, and a series scoreboard.
+- **Filipino Dama** — checkers with teeth: 12 pieces a side, compulsory
+  captures, longest-capture majority, flying kings, and three ways to play:
+  local, versus the bot, or online by room code.
 
-- **Win** — if the latest mark completes a line, the round ends, that line turns emerald, and the winning player earns a point.
-- **Draw** — if all nine cells fill with no line, the round is recorded as a draw.
-- **Round flow** — the winning line is held for 0.6 seconds, then a result card announces the outcome with a confetti burst for wins. After 3.6 seconds the board clears and the next round begins automatically. The **Next round** button on the card skips the wait.
-- **Series score** — wins and draws accumulate in the scoreboard for the current session. **Reset series** wipes the score and starts again at round 01.
-- **Infinity mode** — after a player places their fourth mark, their oldest mark retires, so the board can never fill and games always end with three in a row.
+---
+
+## Tic-tac-toe
+
+![Tic-tac-toe with a live scoreboard and briefing panel](./public/tic-tac-toe.png)
+
+_Desktop view: the 3×3 board and series scoreboard on the left, the in-app
+briefing panel on the right._
+
+### How it works
+
+The board is a nine-cell array and players alternate turns starting with **X**.
+After every placement the game checks all eight winning lines — three rows,
+three columns and two diagonals.
+
+- **Win** — the latest mark completes a line, that line turns emerald, and the
+  winning player earns a point.
+- **Draw** — all nine cells fill with no line; the round is recorded as a draw.
+- **Round flow** — the winning line is held for 0.6 seconds, then a result card
+  announces the outcome with a confetti burst for wins. After 3.6 seconds the
+  board clears and the next round begins automatically; **Next round** skips the
+  wait.
+- **Series score** — X wins, O wins and draws accumulate in the scoreboard for
+  the session, with the active or winning column highlighted.
+- **Infinity mode** — after a player places their fourth mark, their oldest mark
+  retires, so the board never fills and rounds always end with three in a row.
 
 X always opens each round, regardless of who won the previous one.
 
-## Tic-tac-toe — how to play
+### How to play
 
-1. Player **X** places the first mark by clicking or tapping any empty square.
+1. Player **X** places the first mark on any empty square.
 2. Players alternate placing **X** and **O**.
-3. The first player to line up three marks horizontally, vertically, or diagonally wins the round.
+3. First to line up three marks across, down or diagonally wins the round.
 4. If the board fills with no line, the round is a draw.
-5. After each round the board clears automatically and the next round starts — no setup needed.
-6. Use **Reset series** to clear the scoreboard and round count at any time.
-7. Toggle **Infinity mode** for longer, never-full rounds where your oldest mark retires.
+5. The board clears automatically between rounds — no setup needed.
+6. Use **Reset series** to clear the score and round count at any time.
+7. Toggle **Infinity mode** for long, never-full rounds.
+
+---
 
 ## Filipino Dama
 
-Switch to **Dama** in the top bar for checkers with teeth: 12 pieces per side on the dark squares of an 8×8 chessboard, compulsory captures, and a rule that forces the longest jump.
+![Filipino Dama mid-game with the series scoreboard and move hints](./public/dama.png)
+
+_Desktop view: selected pawn, legal destination, series scoreboard and the
+briefing panel._
+
+Switch to **Dama** in the top bar for checkers with teeth: 12 pieces per side on
+the dark squares of an 8×8 chessboard, compulsory captures, and a rule that
+forces the longest jump.
 
 ### Rules as implemented
 
-- **Board** — only the 32 dark squares are playable. Player 1 starts on rows 5–7 (bottom), Player 2 on rows 0–2 (top), and Player 1 moves first.
-- **Pieces** — each side fields 12 pieces: eight pawns on the front two rows, with two rooks and two horses on the home rank (`rook, horse, horse, rook`).
-- **Regular pieces** — pawns, rooks and horses all step one square diagonally forward and capture in all four diagonal directions. The chess identities are the board art; movement is pure Dama.
-- **Captures** — jump an adjacent enemy piece onto the empty square directly behind it. Multi-jumps continue automatically, captured pieces leave the board only when the whole turn resolves, and a piece may never be jumped twice in one turn.
-- **Mandatory majority capture** — if any capture exists, only captures are legal, and only the lines that take the maximum number of pieces are offered.
-- **Promotion** — end a turn on the opponent's back rank to become a Dama, then pick your special piece: **bishop, queen or king**. All three fly the diagonals identically; the choice sets the piece's identity and art. Reaching the back rank mid-chain does not promote until the chain ends there.
-- **Flying Dama** — moves any distance along a diagonal and captures from range, landing on any empty square beyond the jumped piece, then chaining further captures if available.
-- **Win / draw** — win by capturing every enemy piece or leaving the opponent with no legal move. Draw on threefold repetition or 40 moves without a capture or promotion.
-- **Opponents** — local two-player, the built-in bot (alpha-beta at depth 3, every forced-capture rule respected), or an online room joined by code.
-- **Online** — the host creates a room, gets a five-character code, and plays the cream pieces at the bottom. The guest joins with that code from any browser and sees the board flipped. Only the player on move can touch the board, and a guest who refreshes rejoins the same room.
+- **Board** — only the 32 dark squares are playable. Player 1 starts on rows
+  5–7 (bottom), Player 2 on rows 0–2 (top), and Player 1 moves first.
+- **Pieces** — eight pawns on the front two rows, with two rooks and two horses
+  on the home rank (`rook, horse, horse, rook`). The chess identities are the
+  board art; movement is pure Dama.
+- **Regular pieces** — pawns, rooks and horses all step one square diagonally
+  forward and capture in all four diagonal directions.
+- **Captures** — jump an adjacent enemy piece onto the empty square behind it.
+  Multi-jumps continue automatically, captured pieces leave the board only when
+  the whole turn resolves, and no piece can be jumped twice in one turn.
+- **Mandatory majority capture** — if any capture exists, only captures are
+  legal, and only lines that take the maximum number of pieces are offered.
+- **Promotion** — end a turn on the opponent's back rank to become a Dama, then
+  choose **bishop, queen or king**. All three fly the diagonals identically;
+  the choice sets the piece's identity and art. Reaching the far rank mid-chain
+  does not promote until the chain ends there.
+- **Flying Dama** — moves any distance along a diagonal and captures from range,
+  landing on any empty square beyond the jumped piece, then chaining further
+  captures if available.
+- **Win / draw** — win by capturing every enemy piece or leaving the opponent
+  with no legal move. Draw on threefold repetition or 40 moves without a capture
+  or promotion.
 
-### How to play Dama
+### How to play
 
-1. Pick **2 players**, **vs AI** or **Online** in the sidebar. In AI mode you control the cream pieces at the bottom.
-2. Online: press **Create room**, copy the five-character code, and send it to your opponent. They type it into **Join**. The board unlocks when both players are in.
-3. Click one of your pieces — movable pieces and any mandatory captures are outlined.
-4. Click a highlighted destination. Multi-jump chains play out as one turn.
-5. Reach the far rank, choose bishop, queen or king, and wipe out or immobilise the opponent.
-6. Use **New game** to restart and **Rules** for the full rule sheet.
+1. Pick **2 players**, **vs AI** or **Online** in the sidebar. In AI mode you
+   control the cream pieces at the bottom.
+2. Online: type your name, press **Create room**, copy the five-character code
+   and send it to your opponent. They enter their own name and the code under
+   **Join**. The board unlocks when both players are in.
+3. Tap one of your pieces — movable pieces and any mandatory captures are
+   outlined, and legal destinations appear as dots.
+4. Tap a highlighted destination. Multi-jump chains resolve as one turn.
+5. Reach the far rank, choose bishop, queen or king, and wipe out or immobilise
+   the opponent.
+6. **Play again** starts a rematch and keeps the series score; **Rules** opens
+   the full rule sheet.
 
-### Online play setup
+### Online rooms
 
-Rooms are powered by [Ably](https://ably.com). The API key lives on the server and browsers only ever receive short-lived tokens.
+![Dama online lobby with name entry, create and join](./public/dama-online.png)
 
-1. Create a free Ably app at [ably.com/signup](https://ably.com/signup).
-2. Copy the API key from the app's **API Keys** tab.
-3. Create `.env.local` in the project root and add `ABLY_API_KEY=your-key-here` (see `.env.example`).
-4. Restart the dev server — the Online tab will connect.
+Rooms are private, five-character codes. Both players enter a display name, and
+the name travels with them through presence, so the scoreboard, turn line and
+result card read **Alice to move** instead of "Opponent". The host plays the
+cream pieces at the bottom and moves first; the guest sees the board flipped.
 
-Without a key the lobby explains that online play is not configured; local and bot games keep working.
+- **Live sync** — moves are sent as whole authoritative sessions, so a
+  reconnecting player snaps back to the same position without replaying the
+  game.
+- **Turn gate** — only the player on move can touch the board.
+- **Room lifecycle** — a room exists only while it is being played. When either
+  player leaves, the room closes and the other player is returned to the lobby;
+  a room nobody joins expires after 90 seconds. Ably drops the channel as soon
+  as its last member detaches, so codes never pile up.
+- **Scorekeeping** — wins per player and draws live in the session and travel
+  over the wire, so both sides always show the same series tally.
+- **Names and rejoin** — the current room and your name are kept in
+  `sessionStorage`, so a refresh drops you back into the same game.
+
+Rooms are powered by [Ably](https://ably.com). The API key stays on the server;
+browsers only ever receive short-lived tokens scoped to Dama channels.
+
+---
 
 ## Features
 
-- Top-bar game switcher between tic-tac-toe and Filipino Dama.
-- Alternating local two-player turns on a 3×3 board.
-- Accurate horizontal, vertical, and diagonal win detection.
-- Draw detection when the board is full.
-- Live series scoreboard for X wins, O wins, and draws, with the active or winning column highlighted.
-- Winning line highlighted in emerald, plus a short confetti celebration.
-- Result badge card announcing the winner or draw, with automatic round advancement.
+**Tic-tac-toe**
+
+- Alternating local two-player turns with accurate win and draw detection.
+- Emerald winning-line highlight and a short confetti celebration.
+- Result badge card with automatic round advance and a skip button.
+- Series scoreboard for X, O and draws, plus a round counter.
 - Infinity mode with oldest-mark retirement.
-- Reset series control for a fresh scoreboard.
-- Sharp geometric UI with high-contrast marks, mono micro-labels, and a blueprint grid background.
-- Mobile-first layout with a desktop side panel covering rules and controls.
-- Screen-reader labels on cells and a polite live region for turn and result announcements.
-- Filipino Dama on an 8×8 chessboard: forced captures, longest-capture majority rule, multi-jumps, and flying kings.
-- Chess-identity pieces — pawn, rook and horse on a `rook, horse, horse, rook` back rank — drawn as geometric SVG glyphs.
-- Promotion picker: a piece that reaches the far rank becomes a bishop, queen or king of its owner's choosing.
-- Dama move hints: selected piece, legal destinations, mandatory-capture outlines, and last-move trace.
-- Dama captured-piece counters, turn indicator, and win/draw result card.
-- Dama opponent toggle for local two-player, an alpha-beta AI bot, or online rooms.
-- Online rooms: create a code, join from another browser, live turn sync, presence, opponent-left handling, and automatic rejoin after a refresh.
-- Reduced-motion support: confetti and entrance animations are skipped when requested.
+- Reset-series control for a fresh scoreboard.
 
-## Functions
+**Filipino Dama**
 
-### Game logic — `utils/games/tic-tac-toe.ts`
+- Forced captures and the longest-capture majority rule.
+- Multi-jumps, flying kings, and bishop/queen/king promotion picks.
+- Chess-identity pieces — pawn, rook and horse on a `rook, horse, horse, rook`
+  back rank — drawn as geometric SVG silhouettes, including a hand-drawn knight.
+- Move hints: selected piece, legal destinations, mandatory-capture outlines and
+  a last-move trace.
+- Series scoreboard with per-player win badges, draws and captured-piece counts.
+- Three opponents: local two-player, an alpha-beta bot at depth 3, or an online
+  room joined by code.
+- Player names in the lobby, scoreboard, turn line and result card.
+- Automatic room cleanup when an opponent leaves or nobody joins.
 
-| Function | What it does |
-| --- | --- |
-| `createBoard()` | Returns a fresh nine-cell board filled with `null`. |
-| `getWinner(board)` | Checks the eight winning lines and returns the winning player, line, and index; otherwise `null`. |
-| `playMove(board, moves, index, player, infinite)` | Rejects occupied squares, places the mark, and applies Infinity mode retirement. Returns the next board, move list, winner, and draw state. |
+**Across the arena**
 
-### Dama logic — `utils/games/dama/engine.ts`
+- High-contrast geometric UI, mono micro-labels and a blueprint grid background.
+- Mobile-first layout with desktop side panels for rules and controls.
+- Screen-reader labels and polite live regions for turns and results.
+- Reduced-motion support: confetti and entrance animations are skipped when
+  requested.
 
-| Function | What it does |
-| --- | --- |
-| `createDamaBoard()` | Fresh 8×8 board with 12 pieces per side: eight pawns plus `rook, horse, horse, rook` on the home rank. |
-| `generateMoves(board, player)` | All legal moves; returns only maximum-length capture lines when a capture exists. |
-| `applyMove(board, move)` | Removes captured pieces, moves the piece, and promotes on the back rank using `move.promotion` (bishop/queen/king, queen by default). |
-| `getStatus(board, sideToMove, history, idlePlies)` | Resolves win (no pieces / no moves) and draw (threefold repetition / 40 quiet moves). |
-| `boardKey(board, player)` | Serialises a position, including piece identity and Dama kind, for repetition tracking. |
-| `chooseAiMove(board, player, depth)` | Alpha-beta search in `utils/games/dama/ai.ts`; returns the bot's chosen move and crowns queens. |
+---
 
-### Dama session — `utils/games/dama/session.ts`
-
-| Function | What it does |
-| --- | --- |
-| `createSession()` | Starting board, side to move, repetition history, and idle counter. |
-| `playTurn(session, move)` | Applies a resolved turn, flips the side to move, and rescores the position. |
-| `resumeSession(...)` | Rebuilds and rescores a position that arrived from another browser. |
-| `capturedCount(session, player)` | Enemy pieces `player` has taken so far. |
-| `toWire(session)` / `fromWire(value)` | Serialise a session for the room, and validate a payload before trusting it. |
-
-### Online rooms — `utils/online/room.ts`
-
-| Function | What it does |
-| --- | --- |
-| `createRoomCode()` | Five characters from an unambiguous alphabet (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`). |
-| `normalizeRoomCode(input)` / `isValidRoomCode(code)` | Clean up typed codes and reject incomplete ones. |
-| `roomChannelName(code)` | Ably channel name for a room, `tactix-dama:CODE`. |
-| `readStoredRoom()` / `storeRoom(room)` | Keep the current room in `sessionStorage` so a refresh rejoins it. |
-| `useDamaRoom(...)` | `components/games/dama/useDamaRoom.ts` — token auth, presence, session publish/subscribe, and sync on join. |
-| `GET /api/ably-token` | Mints a short-lived Ably token scoped to `tactix-dama:*` so the API key never reaches the browser. |
-
-### Components
-
-| Component | Responsibility |
-| --- | --- |
-| `GameSwitcher` | Top bar for choosing tic-tac-toe or Dama. |
-| `TicTacToeArena` | Owns the tic-tac-toe round, series score, and result flow. |
-| `DamaArena` | Owns the Dama game state, local/AI/online turns, room lifecycle, panels, and modals. |
-| `DamaBoard` | Renders the 8×8 board, piece glyphs, legal targets, capture hints, and the guest's flipped view. |
-| `PieceGlyph` | SVG pawn, rook, horse, bishop, queen and king silhouettes. |
-| `DamaPromotionModal` | Lets the promoting player pick bishop, queen or king. |
-| `DamaOnlineLobby` | Create-room, join-by-code, waiting, copy-code, and leave states. |
-| `DamaRulesModal` | Scrollable rules sheet for Filipino Dama. |
-| `DamaResultModal` | Win/draw card with new-game and review actions. |
-| `Board` | Renders the 3×3 grid and passes play events up to the page. |
-| `Square` | Renders a single cell, its mark, hover preview, winning state, and accessibility label. |
-| `ScoreBoard` | Displays X wins, draws, and O wins, and highlights the relevant column. |
-| `Controls` | Hosts **Reset series** and the **Infinity mode** switch. |
-| `InfoPanel` | Side panel with the description, how-to-play steps, and control guide. |
-| `ResultModal` | Round result badge, series score, confetti, and auto-advance countdown. |
-
-### State — `app/page.tsx`
-
-`app/page.tsx` is now a thin shell: it owns which game is selected and swaps between `TicTacToeArena` and `DamaArena`. Each arena owns its own state, so switching games starts that game fresh.
-
-`TicTacToeArena` keeps the board, move history, current player, round number, winner/draw state, Infinity setting, and session scores. `DamaArena` keeps the session (board, side to move, repetition history, quiet-move counter), selection, mode, pending promotion, room code and role, and modals. Online moves are sent as whole authoritative sessions, so a reconnecting player snaps back to the same position without replaying the game.
-
-## Project structure
+## Under the hood
 
 ```
 app/
-  page.tsx                      game-switcher shell
-  api/ably-token/route.ts       short-lived Ably token endpoint
+  page.tsx                    game switcher shell
+  layout.tsx                  metadata, fonts, base layout
+  globals.css                 theme tokens, blueprint grid, animations
+  api/ably-token/route.ts     short-lived Ably token endpoint
 components/
   games/
-    GameSwitcher.tsx            top game picker
-    tic-tac-toe/                tic-tac-toe board, scoreboard, controls, modals
-    dama/                       arena, board, piece glyphs, lobby, promotion,
-                                rules, result, online room hook
+    GameSwitcher.tsx          top game picker
+    tic-tac-toe/              arena, board, square, scoreboard, controls,
+                              info panel, result modal
+    dama/                     arena, board, piece glyphs, scoreboard, lobby,
+                              promotion/rules/result modals, room hook
 utils/
   games/
-    tic-tac-toe.ts              tic-tac-toe rules
+    tic-tac-toe.ts            tic-tac-toe rules
     dama/
-      engine.ts                 Dama rules + move validation + piece identity
-      session.ts                turn bookkeeping + online wire format
-      ai.ts                     Dama bot
+      engine.ts               Dama rules, move generation, piece identity
+      session.ts              turn bookkeeping, series scores, wire format
+      ai.ts                   alpha-beta Dama bot
   online/
-    room.ts                     room codes, channel names, session storage
+    room.ts                   codes, presence payloads, session storage
+public/
+  tactix-banner.png
+  tic-tac-toe.png
+  dama.png
+  dama-online.png
 ```
 
-## Built with
+| Module | Responsibility |
+| --- | --- |
+| `utils/games/tic-tac-toe.ts` | Board creation, win detection and move application, including infinity retirement. |
+| `utils/games/dama/engine.ts` | Pure Dama engine: board setup, maximum-capture move generation, flying kings, promotion and status. |
+| `utils/games/dama/session.ts` | Applies a resolved turn, tracks history and idle moves, updates series scores, and handles the online wire format. |
+| `utils/games/dama/ai.ts` | Alpha-beta search used by the bot opponent. |
+| `utils/online/room.ts` | Room-code alphabet, presence payloads, channel names, and session storage. |
+| `components/games/dama/useDamaRoom.ts` | Token auth, presence with names, whole-session sync, and room teardown. |
 
-Next.js (App Router) · React · TypeScript · Tailwind CSS · lucide-react · canvas-confetti · Ably
+`app/page.tsx` is a thin shell: it owns which game is selected and swaps between
+`TicTacToeArena` and `DamaArena`. Each arena owns its own state, so switching
+games starts that game fresh.
+
+---
+
+<div align="center">
+
+**TACTIX.** — tic-tac-toe & Filipino Dama
+
+[Play live](https://tactix-next.vercel.app) · [Back to top](#tactix)
+
+Built with Next.js, React, TypeScript, Tailwind CSS, lucide-react,
+canvas-confetti and Ably.
+
+</div>
