@@ -2,8 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PubSubClient, RealtimeChannel } from "@ably/pubsub-device";
-import { fromWire, toWire, type DamaSession } from "@/utils/games/dama/session";
 import {
+  fromWire,
+  readScores,
+  toWire,
+  type DamaScores,
+  type DamaSession,
+} from "@/utils/games/dama/session";
+import {
+  defaultNameFor,
+  readPresenceName,
   readPresenceRole,
   roomChannelName,
   type RoomRole,
@@ -11,24 +19,37 @@ import {
 
 export type RoomPhase = "idle" | "connecting" | "waiting" | "ready" | "error";
 
+/** Why a room went away: the other player quit, or nobody ever joined. */
+export type RoomClosedReason = "opponent-left" | "expired";
+
+/**
+ * A host's empty room is torn down after this long with no opponent, so the
+ * only rooms alive are the ones actually being played in.
+ */
+export const ROOM_WAIT_TIMEOUT_MS = 90_000;
+
 export const ONLINE_NOT_CONFIGURED =
   "Online play is not configured yet. Create a free Ably app, add ABLY_API_KEY to .env.local, and restart the server.";
 
 type UseDamaRoomOptions = {
   code: string | null;
   role: RoomRole | null;
+  /** Display name this tab announced when it entered the room. */
+  name: string;
   session: DamaSession;
   onRemoteGame: (session: DamaSession) => void;
-  onRemoteNewGame: () => void;
+  onRemoteNewGame: (scores?: DamaScores) => void;
+  onRoomClosed: (reason: RoomClosedReason) => void;
 };
 
 export type DamaRoom = {
   phase: RoomPhase;
   error: string | null;
   opponentPresent: boolean;
+  opponentName: string | null;
   leave: () => void;
   sendGame: (session: DamaSession) => void;
-  sendNewGame: () => void;
+  sendNewGame: (scores: DamaScores) => void;
 };
 
 /**
@@ -36,30 +57,52 @@ export type DamaRoom = {
  *
  * The room is a single public channel named after the code. Moves are sent as
  * whole authoritative sessions, so a reconnecting player always snaps back to
- * the same position without replaying the game.
+ * the same position without replaying the game. Presence carries both the role
+ * and the display name, and its leave event is what retires a room: Ably drops
+ * a channel as soon as its last member detaches.
  */
 export function useDamaRoom({
   code,
   role,
+  name,
   session,
   onRemoteGame,
   onRemoteNewGame,
+  onRoomClosed,
 }: UseDamaRoomOptions): DamaRoom {
   const [phase, setPhase] = useState<RoomPhase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [opponentPresent, setOpponentPresent] = useState(false);
+  const [opponentName, setOpponentName] = useState<string | null>(null);
 
   const channelRef = useRef<RealtimeChannel | null>(null);
   const sessionRef = useRef(session);
-  const handlers = useRef({ onRemoteGame, onRemoteNewGame });
+  const nameRef = useRef(name);
+  const handlers = useRef({ onRemoteGame, onRemoteNewGame, onRoomClosed });
+
+  // A different room (or no room) starts from a clean slate. Adjusting state
+  // during render is React's pattern for resetting on a prop change.
+  const roomKey = code && role ? `${role}:${code}` : null;
+  const [activeRoomKey, setActiveRoomKey] = useState<string | null>(roomKey);
+  if (roomKey !== activeRoomKey) {
+    setActiveRoomKey(roomKey);
+    setPhase("idle");
+    setError(null);
+    setOpponentPresent(false);
+    setOpponentName(null);
+  }
 
   useEffect(() => {
     sessionRef.current = session;
   }, [session]);
 
   useEffect(() => {
-    handlers.current = { onRemoteGame, onRemoteNewGame };
-  }, [onRemoteGame, onRemoteNewGame]);
+    nameRef.current = name;
+  }, [name]);
+
+  useEffect(() => {
+    handlers.current = { onRemoteGame, onRemoteNewGame, onRoomClosed };
+  }, [onRemoteGame, onRemoteNewGame, onRoomClosed]);
 
   useEffect(() => {
     if (!code || !role) return;
@@ -67,6 +110,15 @@ export function useDamaRoom({
     let cancelled = false;
     let client: PubSubClient | null = null;
     let channel: RealtimeChannel | null = null;
+    let expiryTimer: number | null = null;
+    let sawOpponent = false;
+    let closed = false;
+
+    const closeOnce = (reason: RoomClosedReason) => {
+      if (cancelled || closed) return;
+      closed = true;
+      handlers.current.onRoomClosed(reason);
+    };
 
     const start = async () => {
       // Checking the token endpoint first lets us explain a missing API key
@@ -107,8 +159,16 @@ export function useDamaRoom({
         const others = members.filter(
           (member) => readPresenceRole(member.data) !== role,
         );
+        const other = others[0];
+        if (other) {
+          sawOpponent = true;
+          setOpponentName(readPresenceName(other.data, defaultNameFor(role === "host" ? "guest" : "host")));
+        }
         setOpponentPresent(others.length > 0);
         setPhase(others.length > 0 ? "ready" : "waiting");
+
+        // The guest leaving folds the whole room: nobody keeps a dead code.
+        if (others.length === 0 && sawOpponent) closeOnce("opponent-left");
       };
 
       client.connection.on("failed", (change) => {
@@ -124,7 +184,10 @@ export function useDamaRoom({
       room.on("attached", () => {
         void (async () => {
           try {
-            await room.presence.enter({ role });
+            await room.presence.enter({
+              role,
+              name: nameRef.current || defaultNameFor(role),
+            });
             await syncPresence();
             if (role === "guest") {
               await room.publish("sync-request", {});
@@ -148,8 +211,9 @@ export function useDamaRoom({
         if (next) handlers.current.onRemoteGame(next);
       });
 
-      room.subscribe("new-game", () => {
-        handlers.current.onRemoteNewGame();
+      room.subscribe("new-game", (message) => {
+        const data = (message.data ?? {}) as { scores?: unknown };
+        handlers.current.onRemoteNewGame(readScores(data.scores));
       });
 
       room.subscribe("sync-request", () => {
@@ -161,12 +225,19 @@ export function useDamaRoom({
       room.presence.subscribe(["enter", "leave"], () => {
         void syncPresence();
       });
+
+      // A room nobody joined — or a code that was never live — expires
+      // instead of lingering as a room stuck waiting forever.
+      expiryTimer = window.setTimeout(() => {
+        if (!sawOpponent) closeOnce("expired");
+      }, ROOM_WAIT_TIMEOUT_MS);
     };
 
     void start();
 
     return () => {
       cancelled = true;
+      if (expiryTimer !== null) window.clearTimeout(expiryTimer);
       channelRef.current = null;
       if (channel) {
         channel.unsubscribe();
@@ -186,8 +257,10 @@ export function useDamaRoom({
       .catch(() => undefined);
   }, []);
 
-  const sendNewGame = useCallback(() => {
-    void channelRef.current?.publish("new-game", {}).catch(() => undefined);
+  const sendNewGame = useCallback((scores: DamaScores) => {
+    void channelRef.current
+      ?.publish("new-game", { scores })
+      .catch(() => undefined);
   }, []);
 
   const leave = useCallback(() => {
@@ -195,12 +268,14 @@ export function useDamaRoom({
     setPhase("idle");
     setError(null);
     setOpponentPresent(false);
+    setOpponentName(null);
   }, []);
 
   return {
     phase: visiblePhase,
     error,
     opponentPresent,
+    opponentName,
     leave,
     sendGame,
     sendNewGame,

@@ -35,7 +35,13 @@ export default function PieceGlyph({ piece, className }: PieceGlyphProps) {
       )}
 
       {kind === "horse" && (
-        <path d="M8.4 20.3v-3.2c0-2.6 1.2-4.4 3.2-5.5l2.7-1.5-.7-2.1 2.7 1.1 1.1-1.8 1 2.5c1 2.5.2 4.4-.6 5.8l-1.2 2.1.6 2.6z" />
+        // A knight in profile: pricked ear, arched neck, a long muzzle that
+        // drops away and a stepped plinth. The eye is punched out with
+        // evenodd so the head still reads at board size.
+        <path
+          fillRule="evenodd"
+          d="M5.6 21V18.9H7.1C7.7 17.2 7.9 14.6 8.5 12.2C9 10.2 9.5 8.6 9.9 7.1L9.8 4.6L11.9 6.5L12.5 6.8L13.9 6.8L15.8 7.1C17 7.3 17.9 8 18.3 9L18.4 10.4C18.4 11.1 18 11.7 17.4 11.9L16.2 12L16.6 12.7L15.6 13.6C15 14.3 14.8 15.2 14.9 16.2L15.2 18.4L16.7 18.9H18.4V21H5.6ZM15.3 8.9A0.7 0.7 0 1 1 13.9 8.9A0.7 0.7 0 1 1 15.3 8.9Z"
+        />
       )}
 
       {kind === "bishop" && (

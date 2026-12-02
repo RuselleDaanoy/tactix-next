@@ -2,10 +2,12 @@
 
 import { ArrowRight, Crown, Handshake } from "lucide-react";
 import type { Player } from "@/utils/games/dama/engine";
+import type { DamaScores } from "@/utils/games/dama/session";
 
 type DamaResultModalProps = {
   winner: Player | null;
   reason: "repetition" | "no-progress" | null;
+  scores: DamaScores;
   labelFor: (player: Player) => string;
   onNewGame: () => void;
   onDismiss: () => void;
@@ -14,6 +16,7 @@ type DamaResultModalProps = {
 export default function DamaResultModal({
   winner,
   reason,
+  scores,
   labelFor,
   onNewGame,
   onDismiss,
@@ -74,13 +77,37 @@ export default function DamaResultModal({
             </p>
           )}
 
+          <div className="mt-4 flex w-full items-center justify-center gap-2 border-y border-ink/15 py-2 font-mono text-[10px] uppercase tracking-[0.14em] text-ink/65">
+            <span
+              className={[
+                "max-w-[6.5rem] truncate",
+                winner === "P1" ? "font-bold text-ink" : "",
+              ].join(" ")}
+              title={labelFor("P1")}
+            >
+              {labelFor("P1")} {scores.P1}
+            </span>
+            <span aria-hidden>·</span>
+            <span className="shrink-0">{scores.draws} draws</span>
+            <span aria-hidden>·</span>
+            <span
+              className={[
+                "max-w-[6.5rem] truncate",
+                winner === "P2" ? "font-bold text-ink" : "",
+              ].join(" ")}
+              title={labelFor("P2")}
+            >
+              {scores.P2} {labelFor("P2")}
+            </span>
+          </div>
+
           <button
             type="button"
             onClick={onNewGame}
             autoFocus
-            className="mt-5 flex w-full items-center justify-center gap-2 border-2 border-ink bg-ink px-3 py-2.5 font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-paper transition-colors hover:border-accent hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:translate-y-px"
+            className="mt-4 flex w-full items-center justify-center gap-2 border-2 border-ink bg-ink px-3 py-2.5 font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-paper transition-colors hover:border-accent hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:translate-y-px"
           >
-            New game
+            Play again
             <ArrowRight className="h-3.5 w-3.5" aria-hidden />
           </button>
 

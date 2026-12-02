@@ -18,6 +18,11 @@ import {
   type Player,
 } from "@/utils/games/dama/engine";
 
+/** Series tally that survives "New game" the way tic-tac-toe keeps score. */
+export type DamaScores = { P1: number; P2: number; draws: number };
+
+export const EMPTY_SCORES: DamaScores = { P1: 0, P2: 0, draws: 0 };
+
 export type DamaSession = {
   board: Board;
   turn: Player;
@@ -26,9 +31,15 @@ export type DamaSession = {
   idlePlies: number;
   status: DamaStatus;
   lastMove: DamaMove | null;
+  /** Games won by each side plus draws, across the current series. */
+  scores: DamaScores;
 };
 
-export function createSession(): DamaSession {
+/**
+ * A fresh board. Passing the previous scores starts a new game in the same
+ * series, so a rematch does not wipe the tally.
+ */
+export function createSession(scores: DamaScores = EMPTY_SCORES): DamaSession {
   const board = createDamaBoard();
   return {
     board,
@@ -37,6 +48,7 @@ export function createSession(): DamaSession {
     idlePlies: 0,
     status: { kind: "playing" },
     lastMove: null,
+    scores: { ...scores },
   };
 }
 
@@ -47,6 +59,7 @@ export function resumeSession(
   history: string[],
   idlePlies: number,
   lastMove: DamaMove | null,
+  scores: DamaScores = EMPTY_SCORES,
 ): DamaSession {
   const safeHistory = history.length > 0 ? history : [boardKey(board, turn)];
   return {
@@ -56,7 +69,22 @@ export function resumeSession(
     idlePlies,
     status: getStatus(board, turn, safeHistory, idlePlies),
     lastMove,
+    scores: { ...scores },
   };
+}
+
+/** Bumps the tally once, on the turn that ends the game. */
+function scoreFinishedGame(
+  status: DamaStatus,
+  scores: DamaScores,
+): DamaScores {
+  if (status.kind === "win") {
+    return { ...scores, [status.winner]: scores[status.winner] + 1 };
+  }
+  if (status.kind === "draw") {
+    return { ...scores, draws: scores.draws + 1 };
+  }
+  return scores;
 }
 
 /** Applies one fully-resolved turn (including multi-jumps) and re-scores. */
@@ -69,13 +97,18 @@ export function playTurn(session: DamaSession, move: DamaMove): DamaSession {
     move.captures.length > 0 || move.promoted ? 0 : session.idlePlies + 1;
   const history = [...session.history, boardKey(board, turn)];
 
+  const status = getStatus(board, turn, history, idlePlies);
+
   return {
     board,
     turn,
     history,
     idlePlies,
-    status: getStatus(board, turn, history, idlePlies),
+    status,
     lastMove: move,
+    // Only a turn that ends the game changes the tally, so a position that is
+    // re-scored on reconnect never double-counts.
+    scores: scoreFinishedGame(status, session.scores),
   };
 }
 
@@ -94,6 +127,7 @@ export type WireSession = {
   history: string[];
   idlePlies: number;
   lastMove: DamaMove | null;
+  scores: DamaScores;
 };
 
 export function toWire(session: DamaSession): WireSession {
@@ -103,7 +137,18 @@ export function toWire(session: DamaSession): WireSession {
     history: session.history,
     idlePlies: session.idlePlies,
     lastMove: session.lastMove,
+    scores: session.scores,
   };
+}
+
+/** Reads a tally that came over the wire, refusing anything but counts. */
+export function readScores(value: unknown): DamaScores {
+  const raw = (value ?? {}) as Partial<Record<keyof DamaScores, unknown>>;
+  const count = (entry: unknown): number =>
+    typeof entry === "number" && Number.isFinite(entry) && entry > 0
+      ? Math.floor(entry)
+      : 0;
+  return { P1: count(raw.P1), P2: count(raw.P2), draws: count(raw.draws) };
 }
 
 /** Validates a payload that came over the network before trusting it. */
@@ -126,5 +171,6 @@ export function fromWire(value: unknown): DamaSession | null {
     wire.history.filter((entry): entry is string => typeof entry === "string"),
     wire.idlePlies,
     lastMove ?? null,
+    readScores(wire.scores),
   );
 }

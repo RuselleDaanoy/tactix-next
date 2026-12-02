@@ -14,9 +14,21 @@ export const CHANNEL_PREFIX = "tactix-dama";
 /** The host always plays Player 1 and creates the room. */
 export type RoomRole = "host" | "guest";
 
-export type StoredRoom = { code: string; role: RoomRole };
+export const MAX_NAME_LENGTH = 16;
+
+export type StoredRoom = { code: string; role: RoomRole; name: string };
 
 const STORAGE_KEY = "tactix:dama-room";
+
+/** Falls back to the role when a player never typed a name. */
+export function defaultNameFor(role: RoomRole): string {
+  return role === "host" ? "Host" : "Guest";
+}
+
+/** Collapses whitespace and caps the length so names fit the scoreboard. */
+export function sanitizeName(input: string): string {
+  return input.replace(/\s+/g, " ").trim().slice(0, MAX_NAME_LENGTH);
+}
 
 export function createRoomCode(): string {
   const bytes = new Uint8Array(ROOM_CODE_LENGTH);
@@ -54,12 +66,20 @@ export function roomChannelName(code: string): string {
 }
 
 /** Presence payload each player announces when they enter a room. */
-export type RoomPresence = { role: RoomRole };
+export type RoomPresence = { role: RoomRole; name: string };
 
 export function readPresenceRole(data: unknown): RoomRole | null {
   if (!data || typeof data !== "object") return null;
   const role = (data as Partial<RoomPresence>).role;
   return role === "host" || role === "guest" ? role : null;
+}
+
+/** Reads the display name a player announced, or a role-based fallback. */
+export function readPresenceName(data: unknown, fallback: string): string {
+  if (!data || typeof data !== "object") return fallback;
+  const raw = (data as Partial<RoomPresence>).name;
+  if (typeof raw !== "string") return fallback;
+  return sanitizeName(raw) || fallback;
 }
 
 /* ------------------------------------------------------------------ */
@@ -79,7 +99,12 @@ export function readStoredRoom(): StoredRoom | null {
     ) {
       return null;
     }
-    return { code: parsed.code, role: parsed.role };
+    const name = sanitizeName(typeof parsed.name === "string" ? parsed.name : "");
+    return {
+      code: parsed.code,
+      role: parsed.role,
+      name: name || defaultNameFor(parsed.role),
+    };
   } catch {
     return null;
   }

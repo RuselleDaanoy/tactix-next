@@ -16,7 +16,11 @@ import DamaOnlineLobby from "@/components/games/dama/DamaOnlineLobby";
 import DamaPromotionModal from "@/components/games/dama/DamaPromotionModal";
 import DamaResultModal from "@/components/games/dama/DamaResultModal";
 import DamaRulesModal from "@/components/games/dama/DamaRulesModal";
-import { useDamaRoom } from "@/components/games/dama/useDamaRoom";
+import DamaScoreboard from "@/components/games/dama/DamaScoreboard";
+import {
+  useDamaRoom,
+  type RoomClosedReason,
+} from "@/components/games/dama/useDamaRoom";
 import { chooseAiMove } from "@/utils/games/dama/ai";
 import {
   generateMoves,
@@ -28,12 +32,16 @@ import {
 import {
   capturedCount,
   createSession,
+  EMPTY_SCORES,
   playTurn,
+  type DamaScores,
   type DamaSession,
 } from "@/utils/games/dama/session";
 import {
   createRoomCode,
+  defaultNameFor,
   readStoredRoom,
+  sanitizeName,
   storeRoom,
   type RoomRole,
 } from "@/utils/online/room";
@@ -64,6 +72,8 @@ export default function DamaArena() {
   const [roomRole, setRoomRole] = useState<RoomRole | null>(
     storedRoom?.role ?? null,
   );
+  const [myName, setMyName] = useState<string>(storedRoom?.name ?? "");
+  const [lobbyNotice, setLobbyNotice] = useState<string | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
 
   const online = mode === "online";
@@ -76,19 +86,38 @@ export default function DamaArena() {
     setShowResult(false);
   }, []);
 
-  const handleRemoteNewGame = useCallback(() => {
-    setGame(createSession());
+  const handleRemoteNewGame = useCallback((scores?: DamaScores) => {
+    setGame((current) => createSession(scores ?? current.scores));
     setSelected(null);
     setPendingMove(null);
     setShowResult(false);
   }, []);
 
+  // A room that lost its opponent (or never got one) is closed on the spot,
+  // so the only live rooms are the ones actually being played.
+  const handleRoomClosed = useCallback((reason: RoomClosedReason) => {
+    setRoomCode(null);
+    setRoomRole(null);
+    storeRoom(null);
+    setGame(createSession());
+    setSelected(null);
+    setPendingMove(null);
+    setShowResult(false);
+    setLobbyNotice(
+      reason === "opponent-left"
+        ? "Your opponent left, so that room was closed."
+        : "Nobody joined that room, so it was closed. Create a fresh one.",
+    );
+  }, []);
+
   const room = useDamaRoom({
     code: roomCode,
     role: roomRole,
+    name: myName,
     session: game,
     onRemoteGame: handleRemoteGame,
     onRemoteNewGame: handleRemoteNewGame,
+    onRoomClosed: handleRoomClosed,
   });
   const { sendGame, sendNewGame, leave: closeConnection } = room;
 
@@ -143,13 +172,17 @@ export default function DamaArena() {
     return true;
   }, [gameOver, mode, myPlayer, online, pendingMove, roomReady, turn]);
 
+  const myLabel = myName || (roomRole ? defaultNameFor(roomRole) : "You");
+  const opponentLabel =
+    room.opponentName ?? (roomRole === "guest" ? "Host" : "Guest");
+
   const labelFor = useCallback(
     (player: Player) => {
       if (mode === "ai") return player === "P1" ? "You" : "Dama Bot";
-      if (mode === "online") return player === myPlayer ? "You" : "Opponent";
+      if (mode === "online") return player === myPlayer ? myLabel : opponentLabel;
       return player === "P1" ? "Player 1" : "Player 2";
     },
-    [mode, myPlayer],
+    [mode, myLabel, myPlayer, opponentLabel],
   );
 
   const commitMove = useCallback(
@@ -197,41 +230,53 @@ export default function DamaArena() {
     [commitMove, pendingMove],
   );
 
-  const resetBoard = useCallback(() => {
-    setGame(createSession());
+  const resetBoard = useCallback((scores: DamaScores = EMPTY_SCORES) => {
+    setGame(createSession(scores));
     setSelected(null);
     setPendingMove(null);
     setShowResult(false);
   }, []);
 
   const newGame = useCallback(() => {
-    resetBoard();
-    if (online && roomCode) sendNewGame();
-  }, [online, resetBoard, roomCode, sendNewGame]);
+    // A rematch keeps the series tally, exactly like the tic-tac-toe board.
+    resetBoard(game.scores);
+    if (online && roomCode) sendNewGame(game.scores);
+  }, [game.scores, online, resetBoard, roomCode, sendNewGame]);
 
   const leaveRoom = useCallback(() => {
     setRoomCode(null);
     setRoomRole(null);
+    setMyName("");
     storeRoom(null);
     closeConnection();
     resetBoard();
+    setLobbyNotice(null);
   }, [closeConnection, resetBoard]);
 
-  const createRoom = useCallback(() => {
-    const code = createRoomCode();
-    closeConnection();
-    setRoomRole("host");
-    setRoomCode(code);
-    storeRoom({ code, role: "host" });
-    resetBoard();
-  }, [closeConnection, resetBoard]);
+  const createRoom = useCallback(
+    (name: string) => {
+      const code = createRoomCode();
+      const clean = sanitizeName(name) || defaultNameFor("host");
+      closeConnection();
+      setMyName(clean);
+      setRoomRole("host");
+      setRoomCode(code);
+      storeRoom({ code, role: "host", name: clean });
+      setLobbyNotice(null);
+      resetBoard();
+    },
+    [closeConnection, resetBoard],
+  );
 
   const joinRoom = useCallback(
-    (code: string) => {
+    (code: string, name: string) => {
+      const clean = sanitizeName(name) || defaultNameFor("guest");
       closeConnection();
+      setMyName(clean);
       setRoomRole("guest");
       setRoomCode(code);
-      storeRoom({ code, role: "guest" });
+      storeRoom({ code, role: "guest", name: clean });
+      setLobbyNotice(null);
       resetBoard();
     },
     [closeConnection, resetBoard],
@@ -285,7 +330,7 @@ export default function DamaArena() {
   const mustCapture = moves.length > 0 && moves[0].captures.length > 0;
   const maxCaptures = mustCapture ? moves[0].captures.length : 0;
 
-  const playerCards: Player[] = ["P1", "P2"];
+  const round = game.scores.P1 + game.scores.P2 + game.scores.draws + 1;
 
   let statusText: string;
   if (status.kind === "win") {
@@ -303,7 +348,7 @@ export default function DamaArena() {
     statusText =
       room.phase === "error"
         ? "Online room is offline"
-        : `Room ${roomCode ?? ""} · waiting for an opponent`;
+        : `Room ${roomCode ?? ""} · waiting for ${opponentLabel}`;
   } else if (online && turn !== myPlayer) {
     statusText = "Opponent to move…";
   } else if (mustCapture) {
@@ -321,6 +366,8 @@ export default function DamaArena() {
           <DamaOnlineLobby
             phase={room.phase}
             error={room.error}
+            notice={lobbyNotice}
+            defaultName={myName}
             onCreate={createRoom}
             onJoin={joinRoom}
           />
@@ -384,41 +431,16 @@ export default function DamaArena() {
               </p>
             )}
 
-            {/* Captured-piece counters double as the turn indicator. */}
-            <div className="grid grid-cols-2 border-x-2 border-t-2 border-ink">
-              {playerCards.map((player, index) => {
-                const active = !gameOver && turn === player;
-                return (
-                  <div
-                    key={player}
-                    className={[
-                      "px-3 py-2.5 transition-colors duration-200",
-                      index === 0 ? "border-r-2 border-ink" : "",
-                      active ? "bg-ink text-paper" : "bg-paper text-ink",
-                    ].join(" ")}
-                  >
-                    <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em]">
-                      <span
-                        aria-hidden
-                        className={[
-                          "inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border-2 border-ink",
-                          player === "P1" ? "bg-paper" : "bg-accent",
-                        ].join(" ")}
-                      />
-                      <span className="truncate">{labelFor(player)}</span>
-                    </div>
-                    <p className="mt-1 flex items-baseline gap-1.5">
-                      <span className="font-mono text-2xl font-bold leading-none tabular-nums">
-                        {capturedCount(game, player)}
-                      </span>
-                      <span className="font-mono text-[9px] uppercase tracking-[0.16em] opacity-60">
-                        captured
-                      </span>
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
+            {/* Series tally: wins per player, draws, and the turn highlight. */}
+            <DamaScoreboard
+              scores={game.scores}
+              turn={turn}
+              winner={status.kind === "win" ? status.winner : null}
+              draw={status.kind === "draw"}
+              gameOver={gameOver}
+              nameFor={labelFor}
+              capturedFor={(player) => capturedCount(game, player)}
+            />
 
             <div
               aria-live="polite"
@@ -437,7 +459,7 @@ export default function DamaArena() {
                 </p>
               </div>
               <span className="shrink-0 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-ink/50">
-                {mode === "ai" ? "vs bot" : mode === "online" ? "online" : "local"}
+                Round {String(round).padStart(2, "0")}
               </span>
             </div>
 
@@ -601,6 +623,7 @@ export default function DamaArena() {
         <DamaResultModal
           winner={status.kind === "win" ? status.winner : null}
           reason={status.kind === "draw" ? status.reason : null}
+          scores={game.scores}
           labelFor={labelFor}
           onNewGame={newGame}
           onDismiss={() => setShowResult(false)}
