@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TACTIX — Tic-Tac-Toe & Filipino Dama",
+  title: "TACTIX — Tic-Tac-Toe, Filipino Dama & Tong-its",
   description:
-    "A sharp two-game arena: classic tic-tac-toe with a live scoreboard, and Filipino Dama on an 8×8 board with forced longest captures, promotable pawns, rooks and horses, an AI opponent, and online rooms you join by code.",
+    "A sharp three-game arena: classic tic-tac-toe with a live scoreboard, Filipino Dama on an 8×8 board with forced longest captures and online rooms, and 2-player Tong-its with Bahay melds, Chow, Sapaw and deadwood scoring.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
