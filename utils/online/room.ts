@@ -11,6 +11,9 @@ const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export const CHANNEL_PREFIX = "tactix-dama";
 
+/** Tong-its keeps its own prefix so its rooms never collide with Dama's. */
+export const TONGITS_CHANNEL_PREFIX = "tactix-tongits";
+
 /** The host always plays Player 1 and creates the room. */
 export type RoomRole = "host" | "guest";
 
@@ -19,6 +22,7 @@ export const MAX_NAME_LENGTH = 16;
 export type StoredRoom = { code: string; role: RoomRole; name: string };
 
 const STORAGE_KEY = "tactix:dama-room";
+const TONGITS_STORAGE_KEY = "tactix:tongits-room";
 
 /** Falls back to the role when a player never typed a name. */
 export function defaultNameFor(role: RoomRole): string {
@@ -115,6 +119,48 @@ export function storeRoom(room: StoredRoom | null): void {
   try {
     if (room) window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(room));
     else window.sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Private-mode storage failures are not worth interrupting a game for.
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Tong-its room helpers                                              */
+/* ------------------------------------------------------------------ */
+
+export function tongitsRoomChannelName(code: string): string {
+  return `${TONGITS_CHANNEL_PREFIX}:${code}`;
+}
+
+export function readStoredTongItsRoom(): StoredRoom | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(TONGITS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredRoom>;
+    if (
+      typeof parsed.code !== "string" ||
+      !isValidRoomCode(parsed.code) ||
+      (parsed.role !== "host" && parsed.role !== "guest")
+    ) {
+      return null;
+    }
+    const name = sanitizeName(typeof parsed.name === "string" ? parsed.name : "");
+    return {
+      code: parsed.code,
+      role: parsed.role,
+      name: name || defaultNameFor(parsed.role),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function storeTongItsRoom(room: StoredRoom | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (room) window.sessionStorage.setItem(TONGITS_STORAGE_KEY, JSON.stringify(room));
+    else window.sessionStorage.removeItem(TONGITS_STORAGE_KEY);
   } catch {
     // Private-mode storage failures are not worth interrupting a game for.
   }

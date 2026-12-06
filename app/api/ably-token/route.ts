@@ -1,5 +1,8 @@
 import { createHttpClient } from "@ably/pubsub-server";
-import { CHANNEL_PREFIX } from "@/utils/online/room";
+import {
+  CHANNEL_PREFIX,
+  TONGITS_CHANNEL_PREFIX,
+} from "@/utils/online/room";
 
 /**
  * Mints a short-lived Ably token for one browser.
@@ -30,6 +33,7 @@ export async function GET() {
       ttl: 1000 * 60 * 60 * 4,
       capability: {
         [`${CHANNEL_PREFIX}:*`]: ["publish", "subscribe", "presence"],
+        [`${TONGITS_CHANNEL_PREFIX}:*`]: ["publish", "subscribe", "presence"],
       },
     });
     return Response.json(tokenRequest);
