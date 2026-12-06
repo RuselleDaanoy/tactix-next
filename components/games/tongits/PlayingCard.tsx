@@ -46,12 +46,17 @@ export default function PlayingCard({
     return (
       <div
         aria-hidden
+        draggable={false}
         className={[
-          "relative shrink-0 overflow-hidden border-2 border-paper/35 bg-[#16211c]",
+          "relative shrink-0 overflow-hidden border-2 border-paper/35 bg-[#16211c] select-none",
           SIZE_CLASS[size],
           className,
         ].join(" ")}
         style={{
+          WebkitUserSelect: "none",
+          userSelect: "none",
+          WebkitTouchCallout: "none",
+          touchAction: "manipulation",
           backgroundImage:
             "repeating-linear-gradient(135deg, rgba(15,157,110,0.32) 0 2px, transparent 2px 7px)",
         }}
@@ -72,13 +77,20 @@ export default function PlayingCard({
   return (
     <div
       aria-hidden
+      draggable={false}
       className={[
-        "relative shrink-0 overflow-hidden border-2 bg-paper font-mono leading-none shadow-[2px_2px_0_0_rgba(16,18,20,0.28)]",
+        "relative shrink-0 overflow-hidden border-2 bg-paper font-mono leading-none shadow-[2px_2px_0_0_rgba(16,18,20,0.28)] select-none",
         selected ? "border-accent" : "border-ink",
         colour,
         SIZE_CLASS[size],
         className,
       ].join(" ")}
+      style={{
+        WebkitUserSelect: "none",
+        userSelect: "none",
+        WebkitTouchCallout: "none",
+        touchAction: "manipulation",
+      }}
     >
       <div className="flex h-full flex-col justify-between p-[3px]">
         <span className="flex items-center gap-0.5 font-bold">

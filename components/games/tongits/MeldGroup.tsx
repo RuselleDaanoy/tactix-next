@@ -29,7 +29,7 @@ export default function MeldGroup({
   const clickable = interactive && Boolean(onSelect);
 
   const className = [
-    "border px-1.5 py-1 text-left transition-colors",
+    "border px-1.5 py-1 text-left transition-colors select-none",
     table ? "border-paper/20" : "border-ink/15",
     selected
       ? "border-accent bg-accent/20"
