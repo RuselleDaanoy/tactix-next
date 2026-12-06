@@ -46,6 +46,7 @@ import {
   type Player,
 } from "@/utils/games/tong-its/deck";
 import {
+  adjustDeadwoodHidden,
   chow,
   chowOverlapTargets,
   createGame,
@@ -215,11 +216,28 @@ export default function TongItsArena() {
   const hand = game.hands[viewPlayer];
   const opponentHand = game.hands[viewOpponent];
 
-  const handleRemoteGame = useCallback((next: TongItsGame) => {
-    setGame(next);
-    resetInteraction();
-    setShowResult(false);
-  }, [resetInteraction]);
+  const sendGameRef = useRef<((game: TongItsGame) => void) | null>(null);
+
+  const handleRemoteGame = useCallback(
+    (next: TongItsGame) => {
+      let adjusted = next;
+      if (online && next.status.kind === "deadwood") {
+        const hiddenIds = (hiddenGroupsByPlayer[myPlayer] ?? [])
+          .flat()
+          .filter((id) => next.hands[myPlayer].some((card) => card.id === id));
+        adjusted = adjustDeadwoodHidden(next, myPlayer, hiddenIds);
+      }
+      setGame(adjusted);
+      resetInteraction();
+      setShowResult(false);
+      // Fold our own private hidden Bahay into a deadwood result computed by
+      // the other client, then publish the corrected state back once.
+      if (adjusted !== next && sendGameRef.current) {
+        sendGameRef.current(adjusted);
+      }
+    },
+    [hiddenGroupsByPlayer, myPlayer, online, resetInteraction],
+  );
 
   const handleRemoteNewGame = useCallback((scores?: TongItsGame["scores"]) => {
     setGame((current) => createGame(scores ?? current.scores));
@@ -258,6 +276,9 @@ export default function TongItsArena() {
     onRoomClosed: handleRoomClosed,
   });
   const { sendGame, sendNewGame, leave: closeConnection } = room;
+  useEffect(() => {
+    sendGameRef.current = sendGame;
+  }, [sendGame]);
   const showLobby = online && !roomCode;
 
   const myLabel = myName || (roomRole ? defaultNameFor(roomRole) : "You");
@@ -309,14 +330,15 @@ export default function TongItsArena() {
 
   const hiddenByPlayer = useMemo(() => {
     const map: Partial<Record<Player, string[]>> = {};
-    for (const p of ["P1", "P2"] as Player[]) {
+    const players: Player[] = online ? [myPlayer] : ["P1", "P2"];
+    for (const p of players) {
       const ids = (hiddenGroupsByPlayer[p] ?? [])
         .flat()
         .filter((id) => game.hands[p].some((card) => card.id === id));
       if (ids.length > 0) map[p] = ids;
     }
     return map;
-  }, [hiddenGroupsByPlayer, game.hands]);
+  }, [hiddenGroupsByPlayer, game.hands, myPlayer, online]);
   const hiddenHandCards = displayHand.filter((card) => hiddenCardIds.has(card.id));
   const normalHandCards = displayHand.filter(
     (card) => !hiddenCardIds.has(card.id),
@@ -505,7 +527,7 @@ export default function TongItsArena() {
             setDraggedCardId(null);
           }}
           className={[
-            "relative transition-transform duration-150 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+            "relative select-none transition-transform duration-150 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
             dealing ? "card-deal" : "",
             interactive ? "cursor-grab active:cursor-grabbing" : "cursor-default",
             draggedCardId === card.id ? "opacity-40" : "",
@@ -519,6 +541,9 @@ export default function TongItsArena() {
           style={{
             zIndex: isSelected ? 50 : index,
             animationDelay: dealing ? `${index * 35}ms` : undefined,
+            WebkitTouchCallout: "none",
+            WebkitUserSelect: "none",
+            userSelect: "none",
           }}
         >
           <PlayingCard
@@ -568,12 +593,34 @@ export default function TongItsArena() {
 
   const handleHideGroup = useCallback(() => {
     if (!canBahay || selected.length === 0) return;
-    setHiddenGroupsByPlayer((prev) => ({
-      ...prev,
-      [viewPlayer]: [...(prev[viewPlayer] ?? []), selected],
-    }));
+    const selectedSet = new Set(selected);
+    setHiddenGroupsByPlayer((prev) => {
+      const existing = prev[viewPlayer] ?? [];
+      // Drop any previously hidden group that overlaps the new selection so
+      // extending a hidden Bahay (e.g. 4-5-6 -> 4-5-6-7) replaces the old
+      // group instead of leaving two overlapping combinations behind.
+      const kept = existing.filter((group) =>
+        !group.some((id) => selectedSet.has(id)),
+      );
+      return {
+        ...prev,
+        [viewPlayer]: [...kept, selected],
+      };
+    });
     resetInteraction();
   }, [canBahay, resetInteraction, selected, viewPlayer]);
+
+  const ungroupHiddenGroup = useCallback(
+    (groupIndex: number) => {
+      setHiddenGroupsByPlayer((prev) => ({
+        ...prev,
+        [viewPlayer]: (prev[viewPlayer] ?? []).filter(
+          (_, index) => index !== groupIndex,
+        ),
+      }));
+    },
+    [viewPlayer],
+  );
 
   const handleDiscardCard = useCallback(
     (cardId: string) => {
@@ -1327,8 +1374,19 @@ export default function TongItsArena() {
                     {hiddenGroups.map((group, groupIndex) => (
                       <div
                         key={`hidden-group-${groupIndex}`}
-                        className="flex items-end -space-x-2.5 rounded-sm border border-paper/25 bg-paper/5 px-1.5 pb-1 pt-1"
+                        className="relative flex items-end -space-x-2.5 rounded-sm border border-paper/25 bg-paper/5 px-1.5 pb-1 pt-1"
                       >
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            ungroupHiddenGroup(groupIndex);
+                          }}
+                          aria-label={`Ungroup hidden Bahay ${groupIndex + 1}`}
+                          className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-paper/40 bg-paper/90 font-mono text-[9px] font-bold text-ink/70 transition-colors hover:border-accent hover:bg-accent hover:text-white"
+                        >
+                          ×
+                        </button>
                         {group
                           .map((id) => hand.find((card) => card.id === id))
                           .filter((card): card is Card => Boolean(card))

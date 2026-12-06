@@ -105,6 +105,41 @@ export function createGame(
   };
 }
 
+/**
+ * Re-applies a player's hidden Bahay cards to an already-finished deadwood
+ * round. Used by online clients to fold their own private hidden groups
+ * into a deadwood result that another client computed without knowing them.
+ * Idempotent: a player whose hidden cards are already excluded is unchanged.
+ */
+export function adjustDeadwoodHidden(
+  game: TongItsGame,
+  player: Player,
+  hiddenIds: readonly string[],
+): TongItsGame {
+  if (game.status.kind !== "deadwood") return game;
+
+  const hiddenSet = new Set(hiddenIds);
+  const newCards = game.hands[player].filter(
+    (card) => !hiddenSet.has(card.id),
+  );
+  const newDw = deadwoodFor(newCards);
+  const other: Player = player === "P1" ? "P2" : "P1";
+  const otherTotal = game.status.deadwood[other].total;
+
+  let winner = game.status.winner;
+  if (newDw.total < otherTotal) winner = player;
+  else if (newDw.total > otherTotal) winner = other;
+
+  return {
+    ...game,
+    status: {
+      ...game.status,
+      deadwood: { ...game.status.deadwood, [player]: newDw },
+      winner,
+    },
+  };
+}
+
 export function topDiscard(game: TongItsGame): Card | null {
   return game.discards.length === 0
     ? null
