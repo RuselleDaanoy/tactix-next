@@ -51,7 +51,7 @@ export type TongItsStatus =
       drawnLastBy: Player;
     };
 
-export type GameEventKind = "draw" | "chow" | "bahay" | "sapaw" | "discard";
+export type GameEventKind = "draw" | "chow" | "bahay" | "sapaw" | "discard" | "fight";
 
 export type GameEvent = {
   seq: number;
@@ -384,11 +384,67 @@ export function laySapaw(
   return withEvent(finished, "sapaw", game.turn);
 }
 
+/**
+ * Fight (Challenge/Draw): ends the round immediately by deadwood comparison.
+ * Only a player who has opened at least one Bahay may call it, and only at
+ * the start of their turn, before drawing.
+ */
+export function fight(
+  game: TongItsGame,
+  player: Player = game.turn,
+  hiddenByPlayer?: Partial<Record<Player, readonly string[]>>,
+): TongItsGame {
+  if (!isPlaying(game) || game.phase !== "draw") return game;
+
+  const hasBahay = (entry: Player): boolean =>
+    game.melds.some((meld) => meld.owner === entry) ||
+    (hiddenByPlayer?.[entry]?.length ?? 0) > 0;
+  if (!hasBahay(player)) return game;
+
+  const eligible = (["P1", "P2"] as Player[]).filter(hasBahay);
+  const hiddenIds = (entry: Player): Set<string> =>
+    new Set(hiddenByPlayer?.[entry] ?? []);
+  const deadwood: Record<Player, Deadwood> = {
+    P1: deadwoodFor(game.hands.P1.filter((card) => !hiddenIds("P1").has(card.id))),
+    P2: deadwoodFor(game.hands.P2.filter((card) => !hiddenIds("P2").has(card.id))),
+  };
+
+  let lowest = Infinity;
+  let winner: Player = player;
+  let tied = false;
+  for (const entry of eligible) {
+    if (deadwood[entry].total < lowest) {
+      lowest = deadwood[entry].total;
+      winner = entry;
+      tied = false;
+    } else if (deadwood[entry].total === lowest) {
+      tied = true;
+    }
+  }
+  if (tied) {
+    const opponentPlayer = opponent(player);
+    if (eligible.includes(opponentPlayer)) winner = opponentPlayer;
+  }
+  if (eligible.length === 0) winner = player;
+
+  const drawnLastBy = game.lastStockDrawBy ?? player;
+  const status: Extract<TongItsStatus, { kind: "deadwood" }> = {
+    kind: "deadwood",
+    winner,
+    tie: tied,
+    deadwood,
+    drawnLastBy,
+  };
+  const finished = finishRound(game, status);
+  return withEvent(finished, "fight", player);
+}
+
 /** Ends the meld phase. An empty hand is an instant Tong-its; an empty stock
  *  triggers the deadwood comparison once the discard lands. */
 export function discardCard(
   game: TongItsGame,
   cardId: string,
+  hiddenByPlayer?: Partial<Record<Player, readonly string[]>>,
 ): TongItsGame {
   if (!isPlaying(game) || game.phase !== "act") return game;
 
@@ -415,9 +471,15 @@ export function discardCard(
 
   // Stockpile exhausted and no Tong-its: lowest deadwood wins the round.
   if (game.stock.length === 0) {
+    const hiddenIds = (entry: Player): Set<string> =>
+      new Set(hiddenByPlayer?.[entry] ?? []);
     const deadwood: Record<Player, Deadwood> = {
-      P1: deadwoodFor(base.hands.P1),
-      P2: deadwoodFor(base.hands.P2),
+      P1: deadwoodFor(
+        base.hands.P1.filter((card) => !hiddenIds("P1").has(card.id)),
+      ),
+      P2: deadwoodFor(
+        base.hands.P2.filter((card) => !hiddenIds("P2").has(card.id)),
+      ),
     };
     const drawnLastBy = game.lastStockDrawBy ?? game.turn;
     const tie = deadwood.P1.total === deadwood.P2.total;

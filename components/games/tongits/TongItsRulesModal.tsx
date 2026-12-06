@@ -208,7 +208,8 @@ export default function TongItsRulesModal({
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-ink/65">
                   Cards left in hand when the stockpile empties are counted.
-                  Lowest total wins; a tie goes to whoever drew the final card.
+                  Lowest total wins; a stockpile tie goes to whoever drew the final
+                  card.
                 </p>
                 <dl className="mt-2 divide-y divide-ink/10 border-y border-ink/10">
                   {POINTS.map((entry) => (
@@ -256,6 +257,23 @@ export default function TongItsRulesModal({
                   Draw one card or Chow! the discard. Then lay any Bahay, Sapaw
                   onto a meld, and finish by discarding exactly one card. Player
                   1 opens with a mandatory draw.
+                </p>
+              </div>
+            </section>
+
+            <section className="flex gap-3">
+              <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center border border-ink font-mono text-[9px] font-bold tabular-nums">
+                07
+              </span>
+              <div className="min-w-0">
+                <h3 className="font-mono text-[10px] font-bold uppercase tracking-[0.14em]">
+                  Fight — call a draw
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-ink/65">
+                  At the start of your turn, before drawing, a player who has
+                  laid at least one Bahay may call Fight. Both hands&rsquo;
+                  deadwood are compared; lowest total wins. If the totals are
+                  the same, the player who did not call Fight wins.
                 </p>
               </div>
             </section>

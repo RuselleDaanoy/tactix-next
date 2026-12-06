@@ -4,23 +4,32 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
   Bot,
   Home,
   Layers,
+  Check,
+  Copy,
+  EyeOff,
   RotateCcw,
   ScrollText,
+  Swords,
   Users,
   UtensilsCrossed,
+  Wifi,
 } from "lucide-react";
 import MeldGroup from "@/components/games/tongits/MeldGroup";
 import PlayingCard from "@/components/games/tongits/PlayingCard";
+import TongItsOnlineLobby from "@/components/games/tongits/TongItsOnlineLobby";
 import TongItsPrivacyCurtain from "@/components/games/tongits/TongItsPrivacyCurtain";
+import {
+  useTongItsRoom,
+  type RoomClosedReason,
+} from "@/components/games/tongits/useTongItsRoom";
 import TongItsResultModal from "@/components/games/tongits/TongItsResultModal";
 import TongItsRulesModal from "@/components/games/tongits/TongItsRulesModal";
 import TongItsScoreboard from "@/components/games/tongits/TongItsScoreboard";
@@ -33,12 +42,14 @@ import {
   opponent,
   sortByRank,
   sortBySuit,
+  type Card,
   type Player,
 } from "@/utils/games/tong-its/deck";
 import {
   chow,
   chowOverlapTargets,
   createGame,
+  fight,
   discardCard,
   drawFromStock,
   EMPTY_SCORES,
@@ -49,13 +60,22 @@ import {
   type TongItsGame,
 } from "@/utils/games/tong-its/engine";
 import {
+  createRoomCode,
+  defaultNameFor,
+  readStoredTongItsRoom,
+  sanitizeName,
+  storeTongItsRoom,
+  type RoomRole,
+} from "@/utils/online/room";
+import {
+  canExtendMeld,
   classifyMeld,
   type ExposedMeld,
 } from "@/utils/games/tong-its/meldValidator";
 
-type Mode = "ai" | "local";
+type Mode = "ai" | "local" | "online";
 type SortMode = "suit" | "rank";
-type CalloutKind = "bahay" | "chow" | "tongits";
+type CalloutKind = "bahay" | "chow" | "sapaw" | "tongits" | "fight";
 
 type Callout = {
   key: number;
@@ -66,17 +86,24 @@ type Callout = {
 const MODES = [
   { id: "ai" as const, label: "vs Bot", icon: Bot },
   { id: "local" as const, label: "Pass & Play", icon: Users },
+  { id: "online" as const, label: "Online", icon: Wifi },
 ];
 
 const CALLOUT_TEXT: Record<CalloutKind, string> = {
   bahay: "BAHAY!",
   chow: "CHOW!",
+  sapaw: "SAPAW!",
   tongits: "TONG-ITS!",
+  fight: "FIGHT!",
 };
 
 const CONFETTI_COLORS = ["#0f9d6e", "#101214", "#f4f2ec", "#7ce3bd"];
 
-function runAiAction(game: TongItsGame, action: AiAction): TongItsGame {
+function runAiAction(
+  game: TongItsGame,
+  action: AiAction,
+  hiddenByPlayer?: Partial<Record<Player, readonly string[]>>,
+): TongItsGame {
   switch (action.type) {
     case "draw":
       return drawFromStock(game);
@@ -87,7 +114,7 @@ function runAiAction(game: TongItsGame, action: AiAction): TongItsGame {
     case "sapaw":
       return laySapaw(game, action.cardIds, action.targetMeldId);
     case "discard":
-      return discardCard(game, action.cardId);
+      return discardCard(game, action.cardId, hiddenByPlayer);
   }
 }
 
@@ -127,36 +154,123 @@ function ActionButton({
 }
 
 export default function TongItsArena() {
-  const [mode, setMode] = useState<Mode>("ai");
+  const [storedRoom] = useState(readStoredTongItsRoom);
+  const [mode, setMode] = useState<Mode>(() => (storedRoom ? "online" : "ai"));
   const [game, setGame] = useState<TongItsGame>(createGame);
   const [selected, setSelected] = useState<string[]>([]);
-  const [targetMeld, setTargetMeld] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<SortMode>("suit");
   const [showRules, setShowRules] = useState(false);
   const [showResult, setShowResult] = useState(false);
   const [curtain, setCurtain] = useState(false);
   const [dismissedCallout, setDismissedCallout] = useState(0);
+  const [freshCards, setFreshCards] = useState<Set<string>>(new Set());
+  const [hiddenGroupsByPlayer, setHiddenGroupsByPlayer] = useState<
+    Record<Player, string[][]>
+  >({ P1: [], P2: [] });
+  const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
+  const [handOrder, setHandOrder] = useState<string[] | null>(null);
+  const [dealing, setDealing] = useState(true);
+  const [drawing, setDrawing] = useState(false);
+  const [sortAnimationKey, setSortAnimationKey] = useState(0);
+  const resetInteraction = useCallback(() => {
+    setSelected([]);
+    setHandOrder(null);
+    setDraggedCardId(null);
+  }, []);
+  const [roomCode, setRoomCode] = useState<string | null>(storedRoom?.code ?? null);
+  const [roomRole, setRoomRole] = useState<RoomRole | null>(storedRoom?.role ?? null);
+  const [myName, setMyName] = useState<string>(storedRoom?.name ?? "");
+  const [lobbyNotice, setLobbyNotice] = useState<string | null>(null);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const prevHandRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    if (!dealing) return;
+    const timer = window.setTimeout(() => setDealing(false), 760);
+    return () => window.clearTimeout(timer);
+  }, [dealing]);
+
+  useEffect(() => {
+    if (!drawing) return;
+    const timer = window.setTimeout(() => setDrawing(false), 420);
+    return () => window.clearTimeout(timer);
+  }, [drawing]);
 
   const playing = game.status.kind === "playing";
   const isDrawPhase = playing && game.phase === "draw";
   const isActPhase = playing && game.phase === "act";
   const botThinking = mode === "ai" && playing && game.turn === "P2";
+  const online = mode === "online";
+  const myPlayer: Player = online && roomRole === "guest" ? "P2" : "P1";
   const interactive =
     playing &&
     !curtain &&
-    (mode === "local" || game.turn === "P1");
+    (mode === "local" ||
+      (mode === "ai" && game.turn === "P1") ||
+      (online && game.turn === myPlayer));
 
-  const viewPlayer: Player = mode === "ai" ? "P1" : game.turn;
+  const viewPlayer: Player =
+    mode === "ai" ? "P1" : online ? myPlayer : game.turn;
   const viewOpponent = opponent(viewPlayer);
   const hand = game.hands[viewPlayer];
   const opponentHand = game.hands[viewOpponent];
 
+  const handleRemoteGame = useCallback((next: TongItsGame) => {
+    setGame(next);
+    resetInteraction();
+    setShowResult(false);
+  }, [resetInteraction]);
+
+  const handleRemoteNewGame = useCallback((scores?: TongItsGame["scores"]) => {
+    setGame((current) => createGame(scores ?? current.scores));
+    resetInteraction();
+    setShowResult(false);
+    setDismissedCallout(0);
+    setCurtain(false);
+    setHiddenGroupsByPlayer({ P1: [], P2: [] });
+    setDealing(true);
+    setDealing(true);
+  }, [resetInteraction]);
+
+  const handleRoomClosed = useCallback((reason: RoomClosedReason) => {
+    setRoomCode(null);
+    setRoomRole(null);
+    storeTongItsRoom(null);
+    setGame(createGame());
+    resetInteraction();
+    setShowResult(false);
+    setHiddenGroupsByPlayer({ P1: [], P2: [] });
+    setDealing(true);
+    setLobbyNotice(
+      reason === "opponent-left"
+        ? "Your opponent left, so that room was closed."
+        : "Nobody joined that room, so it was closed. Create a fresh one.",
+    );
+  }, [resetInteraction]);
+
+  const room = useTongItsRoom({
+    code: roomCode,
+    role: roomRole,
+    name: myName,
+    game,
+    onRemoteGame: handleRemoteGame,
+    onRemoteNewGame: handleRemoteNewGame,
+    onRoomClosed: handleRoomClosed,
+  });
+  const { sendGame, sendNewGame, leave: closeConnection } = room;
+  const showLobby = online && !roomCode;
+
+  const myLabel = myName || (roomRole ? defaultNameFor(roomRole) : "You");
+  const opponentLabel =
+    room.opponentName ?? (roomRole === "guest" ? "Host" : "Guest");
+
   const labelFor = useCallback(
     (player: Player) => {
       if (mode === "ai") return player === "P1" ? "You" : "Tong-its Bot";
+      if (online) return player === myPlayer ? myLabel : opponentLabel;
       return player === "P1" ? "Player 1" : "Player 2";
     },
-    [mode],
+    [mode, myLabel, myPlayer, online, opponentLabel],
   );
 
   const top = topDiscard(game);
@@ -164,10 +278,51 @@ export default function TongItsArena() {
     () => hand.filter((card) => selected.includes(card.id)),
     [hand, selected],
   );
-  const displayHand = useMemo(
+  const sortedHand = useMemo(
     () => (sortMode === "suit" ? sortBySuit(hand) : sortByRank(hand)),
     [hand, sortMode],
   );
+  const displayHand = useMemo(() => {
+    if (!handOrder) return sortedHand;
+    const byId = new Map(sortedHand.map((card) => [card.id, card]));
+    const ordered: Card[] = [];
+    for (const id of handOrder) {
+      const card = byId.get(id);
+      if (card) ordered.push(card);
+    }
+    for (const card of sortedHand) {
+      if (!ordered.some((entry) => entry.id === card.id)) ordered.push(card);
+    }
+    return ordered;
+  }, [handOrder, sortedHand]);
+
+  const hiddenGroups = hiddenGroupsByPlayer[viewPlayer] ?? [];
+  const hiddenCardIds = useMemo(
+    () =>
+      new Set(
+        (hiddenGroupsByPlayer[viewPlayer] ?? [])
+          .flat()
+          .filter((id) => hand.some((card) => card.id === id)),
+      ),
+    [hiddenGroupsByPlayer, viewPlayer, hand],
+  );
+
+  const hiddenByPlayer = useMemo(() => {
+    const map: Partial<Record<Player, string[]>> = {};
+    for (const p of ["P1", "P2"] as Player[]) {
+      const ids = (hiddenGroupsByPlayer[p] ?? [])
+        .flat()
+        .filter((id) => game.hands[p].some((card) => card.id === id));
+      if (ids.length > 0) map[p] = ids;
+    }
+    return map;
+  }, [hiddenGroupsByPlayer, game.hands]);
+  const hiddenHandCards = displayHand.filter((card) => hiddenCardIds.has(card.id));
+  const normalHandCards = displayHand.filter(
+    (card) => !hiddenCardIds.has(card.id),
+  );
+
+
 
   const meldKind =
     selectedCards.length >= 3 ? classifyMeld(selectedCards) : null;
@@ -185,11 +340,6 @@ export default function TongItsArena() {
       isActPhase && interactive ? sapawTargets(game, selectedCards) : [],
     [game, interactive, isActPhase, selectedCards],
   );
-  const activeSapawTarget =
-    validSapawTargets.find((meld) => meld.id === targetMeld) ??
-    validSapawTargets[0] ??
-    null;
-
   const canDraw = interactive && isDrawPhase && game.stock.length > 0;
   const canChow =
     interactive &&
@@ -202,15 +352,11 @@ export default function TongItsArena() {
     isActPhase &&
     selectedCards.length >= 3 &&
     Boolean(meldKind);
-  const canSapaw =
-    interactive && isActPhase && validSapawTargets.length > 0;
-  const canDiscard =
-    interactive && isActPhase && selectedCards.length === 1;
-
-  const resetInteraction = useCallback(() => {
-    setSelected([]);
-    setTargetMeld(null);
-  }, []);
+  const canFight =
+    interactive &&
+    isDrawPhase &&
+    (game.melds.some((meld) => meld.owner === game.turn) ||
+      (hiddenByPlayer[game.turn]?.length ?? 0) > 0);
 
   const newRound = useCallback(
     (scores = game.scores) => {
@@ -219,21 +365,84 @@ export default function TongItsArena() {
       setShowResult(false);
       setDismissedCallout(0);
       setCurtain(false);
+      setHiddenGroupsByPlayer({ P1: [], P2: [] });
+    setDealing(true);
+      setDealing(true);
+      if (online && roomCode) sendNewGame(scores);
     },
-    [game.scores, resetInteraction],
+    [game.scores, online, resetInteraction, roomCode, sendNewGame],
+  );
+
+  const leaveRoom = useCallback(() => {
+    setRoomCode(null);
+    setRoomRole(null);
+    setMyName("");
+    storeTongItsRoom(null);
+    closeConnection();
+    setGame(createGame());
+    resetInteraction();
+    setShowResult(false);
+    setHiddenGroupsByPlayer({ P1: [], P2: [] });
+    setDealing(true);
+    setLobbyNotice(null);
+  }, [closeConnection, resetInteraction]);
+
+  const createRoom = useCallback(
+    (name: string) => {
+      const code = createRoomCode();
+      const clean = sanitizeName(name) || defaultNameFor("host");
+      closeConnection();
+      setMyName(clean);
+      setRoomRole("host");
+      setRoomCode(code);
+      storeTongItsRoom({ code, role: "host", name: clean });
+      setLobbyNotice(null);
+      setGame(createGame());
+      resetInteraction();
+      setShowResult(false);
+      setHiddenGroupsByPlayer({ P1: [], P2: [] });
+    setDealing(true);
+    },
+    [closeConnection, resetInteraction],
+  );
+
+  const joinRoom = useCallback(
+    (code: string, name: string) => {
+      const clean = sanitizeName(name) || defaultNameFor("guest");
+      closeConnection();
+      setMyName(clean);
+      setRoomRole("guest");
+      setRoomCode(code);
+      storeTongItsRoom({ code, role: "guest", name: clean });
+      setLobbyNotice(null);
+      setGame(createGame());
+      resetInteraction();
+      setShowResult(false);
+      setHiddenGroupsByPlayer({ P1: [], P2: [] });
+    setDealing(true);
+    },
+    [closeConnection, resetInteraction],
   );
 
   const changeMode = useCallback(
     (next: Mode) => {
       if (next === mode) return;
+      if (mode === "online") leaveRoom();
       setMode(next);
+      if (next !== "online") {
+        setRoomCode(null);
+        setRoomRole(null);
+        setMyName("");
+      }
       setGame(createGame(game.scores));
       resetInteraction();
       setShowResult(false);
       setDismissedCallout(0);
       setCurtain(false);
+      setHiddenGroupsByPlayer({ P1: [], P2: [] });
+    setDealing(true);
     },
-    [game.scores, mode, resetInteraction],
+    [game.scores, leaveRoom, mode, resetInteraction],
   );
 
   const toggleCard = useCallback(
@@ -245,8 +454,89 @@ export default function TongItsArena() {
           : [...current, cardId],
       );
     },
-    [interactive],
+        [interactive],
   );
+
+  const reorderHand = useCallback((fromId: string, toId: string) => {
+    if (fromId === toId) return;
+    setHandOrder((current) => {
+      const base = current ?? displayHand.map((card) => card.id);
+      const fromIndex = base.indexOf(fromId);
+      const toIndex = base.indexOf(toId);
+      if (fromIndex < 0 || toIndex < 0) return current;
+      const next = [...base];
+      next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, fromId);
+      return next;
+    });
+  }, [displayHand]);
+
+  const renderHandCard = useCallback(
+    (card: Card, index: number) => {
+      const isSelected = selected.includes(card.id);
+      const isHidden = hiddenCardIds.has(card.id);
+      return (
+        <button
+          key={card.id}
+          type="button"
+          draggable={interactive}
+          onClick={() => toggleCard(card.id)}
+          disabled={!interactive}
+          aria-pressed={isSelected}
+          aria-label={`${cardLabel(card)}${isSelected ? ", selected" : ""}`}
+          onDragStart={(event) => {
+            setDraggedCardId(card.id);
+            event.dataTransfer.effectAllowed = "move";
+            event.dataTransfer.setData("text/plain", card.id);
+          }}
+          onDragEnd={() => setDraggedCardId(null)}
+          onDragOver={(event) => {
+            if (draggedCardId && draggedCardId !== card.id) {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+            }
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (draggedCardId && draggedCardId !== card.id) {
+              reorderHand(draggedCardId, card.id);
+            }
+            setDraggedCardId(null);
+          }}
+          className={[
+            "relative transition-transform duration-150 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+            dealing ? "card-deal" : "",
+            interactive ? "cursor-grab active:cursor-grabbing" : "cursor-default",
+            draggedCardId === card.id ? "opacity-40" : "",
+            isSelected
+              ? "-translate-y-3 sm:-translate-y-4"
+              : interactive
+                ? "hover:-translate-y-1.5"
+                : "",
+            isHidden ? "ring-1 ring-paper/40" : "",
+          ].join(" ")}
+          style={{
+            zIndex: isSelected ? 50 : index,
+            animationDelay: dealing ? `${index * 35}ms` : undefined,
+          }}
+        >
+          <PlayingCard
+            card={card}
+            size="md"
+            selected={isSelected}
+            className={
+              freshCards.has(card.id)
+                ? "ring-2 ring-accent animate-pulse"
+                : ""
+            }
+          />
+        </button>
+      );
+    },
+    [dealing, draggedCardId, freshCards, hiddenCardIds, interactive, reorderHand, selected, toggleCard],
+  );
+
 
   const handleDraw = useCallback(() => {
     if (!canDraw) return;
@@ -254,33 +544,18 @@ export default function TongItsArena() {
     if (next === game) return;
     setGame(next);
     resetInteraction();
-  }, [canDraw, game, resetInteraction]);
+    setDrawing(true);
+    if (online) sendGame(next);
+  }, [canDraw, game, online, resetInteraction, sendGame]);
 
   const handleChow = useCallback(() => {
-    if (!canChow) return;
-
-    const next = chowKind
-      ? chow(game, selected)
-      : chow(
-          game,
-          [],
-          targetMeld &&
-            overlapTargets.some((meld) => meld.id === targetMeld)
-            ? targetMeld
-            : overlapTargets[0]?.id,
-        );
+    if (!canChow || !chowKind) return;
+    const next = chow(game, selected);
     if (next === game) return;
     setGame(next);
     resetInteraction();
-  }, [
-    canChow,
-    chowKind,
-    game,
-    overlapTargets,
-    resetInteraction,
-    selected,
-    targetMeld,
-  ]);
+    if (online) sendGame(next);
+  }, [canChow, chowKind, game, online, resetInteraction, selected, sendGame]);
 
   const handleBahay = useCallback(() => {
     if (!canBahay) return;
@@ -288,58 +563,116 @@ export default function TongItsArena() {
     if (next === game) return;
     setGame(next);
     resetInteraction();
-  }, [canBahay, game, resetInteraction, selected]);
+    if (online) sendGame(next);
+  }, [canBahay, game, online, resetInteraction, selected, sendGame]);
 
-  const handleSapaw = useCallback(() => {
-    if (!canSapaw || !activeSapawTarget) return;
-    const next = laySapaw(game, selected, activeSapawTarget.id);
+  const handleHideGroup = useCallback(() => {
+    if (!canBahay || selected.length === 0) return;
+    setHiddenGroupsByPlayer((prev) => ({
+      ...prev,
+      [viewPlayer]: [...(prev[viewPlayer] ?? []), selected],
+    }));
+    resetInteraction();
+  }, [canBahay, resetInteraction, selected, viewPlayer]);
+
+  const handleDiscardCard = useCallback(
+    (cardId: string) => {
+      if (!interactive || !isActPhase) return;
+      const card = hand.find((entry) => entry.id === cardId);
+      if (!card) return;
+      const next = discardCard(game, cardId, hiddenByPlayer);
+      if (next === game) return;
+      setGame(next);
+      resetInteraction();
+      if (online) sendGame(next);
+      if (
+        mode === "local" &&
+        next.status.kind === "playing" &&
+        next.turn !== game.turn
+      ) {
+        setCurtain(true);
+      }
+    },
+    [game, hand, hiddenByPlayer, interactive, isActPhase, mode, online, resetInteraction, sendGame],
+  );
+
+  const handleSapawCard = useCallback(
+    (cardId: string, meldId: string) => {
+      if (!interactive || !isActPhase) return;
+      const target = game.melds.find((meld) => meld.id === meldId);
+      if (!target) return;
+      const card = hand.find((entry) => entry.id === cardId);
+      if (!card) return;
+      if (!canExtendMeld(target, [card])) return;
+      const next = laySapaw(game, [cardId], meldId);
+      if (next === game) return;
+      setGame(next);
+      resetInteraction();
+      if (online) sendGame(next);
+    },
+    [game, hand, interactive, isActPhase, online, resetInteraction, sendGame],
+  );
+
+  const handleFight = useCallback(() => {
+    if (!canFight) return;
+    const next = fight(game, game.turn, hiddenByPlayer);
     if (next === game) return;
     setGame(next);
     resetInteraction();
-  }, [activeSapawTarget, canSapaw, game, resetInteraction, selected]);
-
-  const handleDiscard = useCallback(() => {
-    if (!canDiscard || selected.length !== 1) return;
-    const next = discardCard(game, selected[0]);
-    if (next === game) return;
-
-    setGame(next);
-    resetInteraction();
-    if (
-      mode === "local" &&
-      next.status.kind === "playing" &&
-      next.turn !== game.turn
-    ) {
-      setCurtain(true);
-    }
-  }, [
-    canDiscard,
-    game,
-    mode,
-    resetInteraction,
-    selected,
-  ]);
+    if (online) sendGame(next);
+  }, [canFight, game, online, resetInteraction, sendGame, hiddenByPlayer]);
 
   const handleMeldClick = useCallback(
     (meld: ExposedMeld) => {
       if (!interactive) return;
       if (isDrawPhase) {
-        if (overlapTargets.some((entry) => entry.id === meld.id)) {
-          setTargetMeld(meld.id);
-        }
+        if (!overlapTargets.some((entry) => entry.id === meld.id)) return;
+        if (selectedCards.length !== 0) return;
+        const next = chow(game, [], meld.id);
+        if (next === game) return;
+        setGame(next);
+        resetInteraction();
+        if (online) sendGame(next);
         return;
       }
-      if (validSapawTargets.some((entry) => entry.id === meld.id)) {
-        setTargetMeld(meld.id);
-      }
+      if (!validSapawTargets.some((entry) => entry.id === meld.id)) return;
+      if (selectedCards.length === 0) return;
+      const next = laySapaw(game, selected, meld.id);
+      if (next === game) return;
+      setGame(next);
+      resetInteraction();
+      if (online) sendGame(next);
     },
     [
+      game,
       interactive,
       isDrawPhase,
+      online,
       overlapTargets,
+      resetInteraction,
+      selected,
+      selectedCards.length,
+      sendGame,
       validSapawTargets,
     ],
   );
+
+  // Highlight cards that just landed in the hand so the player can spot them.
+  useEffect(() => {
+    const ids = hand.map((card) => card.id);
+    const prev = prevHandRef.current;
+    if (prev.length > 0 && ids.length > prev.length) {
+      const prevSet = new Set(prev);
+      const fresh = ids.filter((id) => !prevSet.has(id));
+      if (fresh.length > 0) {
+        setFreshCards(new Set(fresh));
+        const timer = window.setTimeout(() => setFreshCards(new Set()), 1400);
+        prevHandRef.current = ids;
+        return () => window.clearTimeout(timer);
+      }
+    }
+    prevHandRef.current = ids;
+  }, [hand]);
 
   // Bot: choose one legal action, pause like a thinking player, then apply it.
   useEffect(() => {
@@ -350,14 +683,14 @@ export default function TongItsArena() {
     const timer = window.setTimeout(() => {
       const action = chooseAiAction(game);
       if (cancelled || !action) return;
-      setGame(runAiAction(game, action));
+      setGame(runAiAction(game, action, hiddenByPlayer));
     }, 720 + Math.random() * 480);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [game, mode]);
+  }, [game, mode, hiddenByPlayer]);
 
   // Arcade callouts are derived from the last action, so no effect has to
   // synchronously flip state. A timer only marks the banner as dismissed.
@@ -375,16 +708,26 @@ export default function TongItsArena() {
     }
 
     if (game.status.kind !== "playing") return null;
-    if (event.kind !== "bahay" && event.kind !== "chow") return null;
+    if (
+      event.kind !== "bahay" &&
+      event.kind !== "chow" &&
+      event.kind !== "sapaw" &&
+      event.kind !== "fight"
+    )
+      return null;
     if (event.seq <= dismissedCallout) return null;
 
     return {
       key: event.seq,
-      kind: event.kind,
+      kind: event.kind as CalloutKind,
       subtitle:
         event.kind === "bahay"
           ? `${labelFor(event.by)} lays a Bahay`
-          : `${labelFor(event.by)} chows the discard`,
+          :         event.kind === "chow"
+            ? `${labelFor(event.by)} chows the discard`
+            : event.kind === "sapaw"
+              ? `${labelFor(event.by)} sapaws the Bahay`
+              : `${labelFor(event.by)} calls FIGHT!`,
     };
   }, [dismissedCallout, game.lastEvent, game.status, labelFor]);
 
@@ -488,22 +831,48 @@ export default function TongItsArena() {
         ? top
           ? "Draw from the stockpile, or Chow! the top discard if it fits."
           : "Turn 1: draw from the stockpile to open the round."
-        : "Select 3+ for Bahay, or cards plus a meld target for Sapaw.";
+        : "Select 3+ for Bahay, or select cards then click an exposed Bahay to Sapaw.";
 
   const renderMeld = (meld: ExposedMeld) => {
     const targetable =
       overlapTargets.some((entry) => entry.id === meld.id) ||
       validSapawTargets.some((entry) => entry.id === meld.id);
 
+    const canDropSapaw =
+      interactive &&
+      isActPhase &&
+      draggedCardId !== null &&
+      (() => {
+        const card = hand.find((entry) => entry.id === draggedCardId);
+        return Boolean(card && canExtendMeld(meld, [card]));
+      })();
+
     return (
-      <MeldGroup
+      <div
         key={meld.id}
-        meld={meld}
-        interactive={targetable}
-        highlight={targetable}
-        selected={targetable && targetMeld === meld.id}
-        onSelect={targetable ? () => handleMeldClick(meld) : undefined}
-      />
+        onDragOver={(event) => {
+          if (canDropSapaw) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+          }
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          const id = draggedCardId || event.dataTransfer.getData("text/plain");
+          if (!id || !canDropSapaw) return;
+          handleSapawCard(id, meld.id);
+          setDraggedCardId(null);
+        }}
+        className={canDropSapaw ? "ring-2 ring-accent/60 rounded-sm" : ""}
+      >
+        <MeldGroup
+          meld={meld}
+          interactive={targetable}
+          highlight={targetable || canDropSapaw}
+          selected={false}
+          onSelect={targetable ? () => handleMeldClick(meld) : undefined}
+        />
+      </div>
     );
   };
 
@@ -521,6 +890,82 @@ export default function TongItsArena() {
           aria-label="2-player Tong-its game"
           className="mx-auto w-full max-w-[620px]"
         >
+          {showLobby ? (
+            <TongItsOnlineLobby
+              phase={room.phase}
+              error={room.error}
+              notice={lobbyNotice}
+              defaultName={myName}
+              onCreate={createRoom}
+              onJoin={joinRoom}
+            />
+          ) : (
+            <>
+          {online && (
+            <div className="mb-3 flex items-center justify-between gap-3 border-2 border-ink px-3 py-2">
+              <div className="flex items-center gap-2">
+                <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-ink/60">
+                  Room{" "}
+                  <span className="font-bold tracking-[0.28em] text-ink">
+                    {roomCode}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void (async () => {
+                    if (!roomCode) return;
+                    try {
+                      await navigator.clipboard.writeText(roomCode);
+                      setCodeCopied(true);
+                      window.setTimeout(() => setCodeCopied(false), 1600);
+                    } catch {
+                      // ignore
+                    }
+                  })()}
+                  aria-label="Copy room code"
+                  className="flex h-6 w-6 items-center justify-center border border-ink/25 text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
+                  {codeCopied ? (
+                    <Check className="h-3 w-3 text-accent" aria-hidden />
+                  ) : (
+                    <Copy className="h-3 w-3" aria-hidden />
+                  )}
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  aria-hidden
+                  className={[
+                    "h-2 w-2",
+                    room.phase === "ready"
+                      ? "bg-accent"
+                      : room.phase === "error"
+                        ? "bg-ink"
+                        : "animate-pulse bg-ink/40",
+                  ].join(" ")}
+                />
+                <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-ink/55">
+                  {room.phase === "ready"
+                    ? "live"
+                    : room.phase === "error"
+                      ? "offline"
+                      : "waiting"}
+                </span>
+                <button
+                  type="button"
+                  onClick={leaveRoom}
+                  className="border border-ink/25 px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-ink/60 transition-colors hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
+                  Leave
+                </button>
+              </div>
+            </div>
+          )}
+          {online && room.phase === "error" && room.error && (
+            <p className="mb-3 border-2 border-ink bg-ink px-3 py-2 font-mono text-[9px] uppercase leading-relaxed tracking-[0.12em] text-paper">
+              {room.error}
+            </p>
+          )}
           <TongItsScoreboard
             scores={game.scores}
             turn={game.turn}
@@ -566,10 +1011,10 @@ export default function TongItsArena() {
 
           {/* Tabletop */}
           <div
-            className="relative overflow-hidden border-2 border-ink bg-[#12201b] p-2.5 shadow-[6px_6px_0_0_#101214] sm:p-4"
+            className="relative overflow-hidden border-2 border-ink bg-[#1b1f23] p-2.5 shadow-[6px_6px_0_0_#101214] sm:p-4"
             style={{
               backgroundImage:
-                "radial-gradient(circle at 50% 0%, rgba(15,157,110,0.2), transparent 58%)",
+                "radial-gradient(circle at 50% 0%, rgba(244,242,236,0.06), transparent 62%)",
             }}
           >
             {callout && (
@@ -676,14 +1121,28 @@ export default function TongItsArena() {
                   Stockpile
                 </p>
                 <div className="mt-1.5 flex items-center gap-2.5">
-                  {game.stock.length === 0 ? (
-                    <div className="flex h-12 w-8 items-center justify-center border border-dashed border-paper/25 sm:h-[4.4rem] sm:w-12">
-                      <span className="font-mono text-[7px] uppercase tracking-[0.1em] text-paper/30">
-                        Empty
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="relative h-12 w-8 sm:h-[4.4rem] sm:w-12">
+                  <button
+                    type="button"
+                    onClick={handleDraw}
+                    disabled={!canDraw}
+                    aria-label="Draw from stockpile"
+                    className={[
+                      "relative block transition-shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                      canDraw
+                        ? "cursor-pointer ring-2 ring-accent ring-offset-2 ring-offset-[#1b1f23] animate-pulse"
+                        : "cursor-default",
+                      dealing ? "stock-shuffle" : "",
+                      drawing ? "stock-draw" : "",
+                    ].join(" ")}
+                  >
+                    {game.stock.length === 0 ? (
+                      <div className="flex h-12 w-8 items-center justify-center border border-dashed border-paper/25 sm:h-[4.4rem] sm:w-12">
+                        <span className="font-mono text-[7px] uppercase tracking-[0.1em] text-paper/30">
+                          Empty
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="relative h-12 w-8 sm:h-[4.4rem] sm:w-12">
                       <span className="absolute inset-0 translate-x-1 translate-y-1">
                         <PlayingCard faceDown size="md" />
                       </span>
@@ -695,6 +1154,7 @@ export default function TongItsArena() {
                       </span>
                     </div>
                   )}
+                  </button>
                   <div>
                     <p className="font-mono text-2xl font-black leading-none tabular-nums text-paper">
                       {String(game.stock.length).padStart(2, "0")}
@@ -710,9 +1170,56 @@ export default function TongItsArena() {
                 <p className="font-mono text-[8px] uppercase tracking-[0.2em] text-paper/45">
                   Discard
                 </p>
-                <div className="mt-1.5 flex items-end gap-2">
+                <div
+                  className={[
+                    "mt-1.5 flex items-end gap-2 rounded-sm p-1 transition-colors",
+                    draggedCardId && interactive && isActPhase
+                      ? "ring-2 ring-accent/60"
+                      : "",
+                  ].join(" ")}
+                  onDragOver={(event) => {
+                    if (draggedCardId && interactive && (isActPhase || (isDrawPhase && Boolean(top)))) {
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = "move";
+                    }
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const id = draggedCardId || event.dataTransfer.getData("text/plain");
+                    if (!id || !interactive) return;
+                    if (isActPhase) {
+                      handleDiscardCard(id);
+                    } else if (isDrawPhase && top) {
+                      const ids = Array.from(new Set([...selected, id]));
+                      if (ids.length >= 2) {
+                        const next = chow(game, ids);
+                        if (next !== game) {
+                          setGame(next);
+                          resetInteraction();
+                          if (online) sendGame(next);
+                        }
+                      }
+                    }
+                    setDraggedCardId(null);
+                  }}
+                >
                   {top ? (
-                    <PlayingCard card={top} size="lg" />
+                    canChow && chowKind ? (
+                      <button
+                        type="button"
+                        onClick={handleChow}
+                        aria-label="Chow the top discard into a new Bahay"
+                        className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                      >
+                        <PlayingCard
+                          card={top}
+                          size="lg"
+                          className="ring-2 ring-accent ring-offset-2 ring-offset-[#1b1f23] animate-pulse"
+                        />
+                      </button>
+                    ) : (
+                      <PlayingCard card={top} size="lg" />
+                    )
                   ) : (
                     <div className="flex h-16 w-11 items-center justify-center border border-dashed border-paper/25 px-1 text-center sm:h-20 sm:w-14">
                       <span className="font-mono text-[7px] uppercase leading-relaxed tracking-[0.1em] text-paper/30">
@@ -772,7 +1279,10 @@ export default function TongItsArena() {
                 >
                   <button
                     type="button"
-                    onClick={() => setSortMode("suit")}
+                    onClick={() => {
+                      setSortMode("suit");
+                      setSortAnimationKey((value) => value + 1);
+                    }}
                     aria-pressed={sortMode === "suit"}
                     aria-label="Sort by suit"
                     className={[
@@ -786,7 +1296,10 @@ export default function TongItsArena() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSortMode("rank")}
+                    onClick={() => {
+                      setSortMode("rank");
+                      setSortAnimationKey((value) => value + 1);
+                    }}
                     aria-pressed={sortMode === "rank"}
                     aria-label="Sort by rank"
                     className={[
@@ -801,44 +1314,41 @@ export default function TongItsArena() {
                 </div>
               </div>
 
-              <div className="mt-2 flex min-h-[4.5rem] items-end justify-center pb-1 pt-3">
+              <div
+                key={`hand-${sortAnimationKey}`}
+                className="mt-2 flex min-h-[4.5rem] items-end justify-center gap-3 pb-1 pt-3 hand-switch"
+              >
                 {displayHand.length === 0 ? (
                   <p className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-accent">
                     Hand empty — TONG-ITS!
                   </p>
-                ) : (
-                  displayHand.map((card, index) => {
-                    const isSelected = selected.includes(card.id);
-                    return (
-                      <button
-                        key={card.id}
-                        type="button"
-                        onClick={() => toggleCard(card.id)}
-                        disabled={!interactive}
-                        aria-pressed={isSelected}
-                        aria-label={`${cardLabel(card)}${
-                          isSelected ? ", selected" : ""
-                        }`}
-                        className={[
-                          "relative transition-transform duration-150 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-                          index === 0 ? "" : "-ml-3.5 sm:-ml-2",
-                          interactive ? "cursor-pointer" : "cursor-default",
-                          isSelected
-                            ? "-translate-y-3 sm:-translate-y-4"
-                            : interactive
-                              ? "hover:-translate-y-1.5"
-                              : "",
-                        ].join(" ")}
-                        style={{ zIndex: isSelected ? 50 : index }}
+                ) : hiddenHandCards.length > 0 ? (
+                  <div className="flex items-end justify-center gap-2 sm:gap-3">
+                    {hiddenGroups.map((group, groupIndex) => (
+                      <div
+                        key={`hidden-group-${groupIndex}`}
+                        className="flex items-end -space-x-2.5 rounded-sm border border-paper/25 bg-paper/5 px-1.5 pb-1 pt-1"
                       >
-                        <PlayingCard
-                          card={card}
-                          size="md"
-                          selected={isSelected}
-                        />
-                      </button>
-                    );
-                  })
+                        {group
+                          .map((id) => hand.find((card) => card.id === id))
+                          .filter((card): card is Card => Boolean(card))
+                          .map((card, index) =>
+                            renderHandCard(card, index),
+                          )}
+                      </div>
+                    ))}
+                    {normalHandCards.length > 0 && (
+                      <div className="flex items-end -space-x-3.5 sm:-space-x-2">
+                        {normalHandCards.map((card, index) =>
+                          renderHandCard(card, index),
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex items-end -space-x-3.5 sm:-space-x-2">
+                    {displayHand.map((card, index) => renderHandCard(card, index))}
+                  </div>
                 )}
               </div>
             </div>
@@ -853,26 +1363,7 @@ export default function TongItsArena() {
                   {selectedCards.length} selected
                 </p>
               </div>
-              <div className="mt-2 grid grid-cols-5 gap-1">
-                <ActionButton
-                  label="Draw"
-                  icon={
-                    <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden />
-                  }
-                  enabled={canDraw}
-                  onClick={handleDraw}
-                />
-                <ActionButton
-                  label="Chow!"
-                  icon={
-                    <UtensilsCrossed
-                      className="h-3.5 w-3.5"
-                      aria-hidden
-                    />
-                  }
-                  enabled={canChow}
-                  onClick={handleChow}
-                />
+              <div className="mt-2 grid grid-cols-3 gap-1">
                 <ActionButton
                   label="Bahay!"
                   icon={<Home className="h-3.5 w-3.5" aria-hidden />}
@@ -880,22 +1371,16 @@ export default function TongItsArena() {
                   onClick={handleBahay}
                 />
                 <ActionButton
-                  label="Overlap"
-                  sublabel="Sapaw"
-                  icon={<Layers className="h-3.5 w-3.5" aria-hidden />}
-                  enabled={canSapaw}
-                  onClick={handleSapaw}
+                  label="Hide"
+                  icon={<EyeOff className="h-3.5 w-3.5" aria-hidden />}
+                  enabled={canBahay}
+                  onClick={handleHideGroup}
                 />
                 <ActionButton
-                  label="Discard"
-                  icon={
-                    <ArrowUpFromLine
-                      className="h-3.5 w-3.5"
-                      aria-hidden
-                    />
-                  }
-                  enabled={canDiscard}
-                  onClick={handleDiscard}
+                  label="Fight"
+                  icon={<Swords className="h-3.5 w-3.5" aria-hidden />}
+                  enabled={canFight}
+                  onClick={handleFight}
                 />
               </div>
               <p className="mt-2 font-mono text-[8px] uppercase leading-relaxed tracking-[0.1em] text-paper/40">
@@ -903,6 +1388,8 @@ export default function TongItsArena() {
               </p>
             </div>
           </div>
+            </>
+          )}
         </section>
 
         <aside
@@ -928,7 +1415,7 @@ export default function TongItsArena() {
             <h3 className="border-b border-ink/20 pb-1 font-mono text-[10px] uppercase tracking-[0.22em] text-ink/60">
               Opponent
             </h3>
-            <div className="mt-2 grid grid-cols-2 border-2 border-ink">
+                         <div className="mt-2 grid grid-cols-3 border-2 border-ink">
               {MODES.map(({ id, label, icon: Icon }, index) => {
                 const active = mode === id;
                 return (
@@ -939,7 +1426,7 @@ export default function TongItsArena() {
                     aria-pressed={active}
                     className={[
                       "flex flex-col items-center justify-center gap-1 px-1 py-2.5 font-mono text-[9px] font-bold uppercase tracking-[0.1em] transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-accent",
-                      index === 0 ? "border-r-2 border-ink" : "",
+                      index < MODES.length - 1 ? "border-r-2 border-ink" : "",
                       active
                         ? "bg-ink text-paper"
                         : "bg-paper text-ink hover:bg-ink/5",

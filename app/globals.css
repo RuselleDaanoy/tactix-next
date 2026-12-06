@@ -85,6 +85,74 @@ button {
   animation: curtain-in 220ms ease-out both;
 }
 
+@keyframes card-deal {
+  from {
+    opacity: 0;
+    transform: translateY(-18px) rotate(-8deg) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) rotate(0) scale(1);
+  }
+}
+
+.card-deal {
+  animation: card-deal 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes hand-switch {
+  from {
+    opacity: 0.55;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hand-switch {
+  animation: hand-switch 220ms ease-out both;
+}
+
+@keyframes stock-shuffle {
+  0% {
+    transform: rotate(0deg) translateX(0);
+  }
+  25% {
+    transform: rotate(-8deg) translateX(-4px);
+  }
+  50% {
+    transform: rotate(8deg) translateX(4px);
+  }
+  75% {
+    transform: rotate(-5deg) translateX(-2px);
+  }
+  100% {
+    transform: rotate(0deg) translateX(0);
+  }
+}
+
+.stock-shuffle {
+  animation: stock-shuffle 720ms cubic-bezier(0.35, 0, 0.25, 1) both;
+}
+
+@keyframes stock-draw {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(0.88);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.stock-draw {
+  animation: stock-draw 320ms ease-out both;
+}
+
 @keyframes overlay-in {
   from {
     opacity: 0;
@@ -133,7 +201,11 @@ button {
   .modal-overlay-in,
   .modal-card-in,
   .callout-pop,
-  .curtain-in {
+  .curtain-in,
+  .card-deal,
+  .hand-switch,
+  .stock-shuffle,
+  .stock-draw {
     animation: none;
   }
 
