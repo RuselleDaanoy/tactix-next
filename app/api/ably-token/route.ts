@@ -1,6 +1,7 @@
 import { createHttpClient } from "@ably/pubsub-server";
 import {
   CHANNEL_PREFIX,
+  TICTACTOE_CHANNEL_PREFIX,
   TONGITS_CHANNEL_PREFIX,
 } from "@/utils/online/room";
 
@@ -34,6 +35,7 @@ export async function GET() {
       capability: {
         [`${CHANNEL_PREFIX}:*`]: ["publish", "subscribe", "presence"],
         [`${TONGITS_CHANNEL_PREFIX}:*`]: ["publish", "subscribe", "presence"],
+        [`${TICTACTOE_CHANNEL_PREFIX}:*`]: ["publish", "subscribe", "presence"],
       },
     });
     return Response.json(tokenRequest);

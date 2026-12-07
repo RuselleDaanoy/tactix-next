@@ -33,6 +33,7 @@ import {
 import TongItsResultModal from "@/components/games/tongits/TongItsResultModal";
 import TongItsRulesModal from "@/components/games/tongits/TongItsRulesModal";
 import TongItsScoreboard from "@/components/games/tongits/TongItsScoreboard";
+import TauntBar from "@/components/games/TauntBar";
 import {
   chooseAiAction,
   type AiAction,
@@ -116,6 +117,8 @@ function runAiAction(
       return laySapaw(game, action.cardIds, action.targetMeldId);
     case "discard":
       return discardCard(game, action.cardId, hiddenByPlayer);
+    case "fight":
+      return fight(game, game.turn, hiddenByPlayer);
   }
 }
 
@@ -183,7 +186,20 @@ export default function TongItsArena() {
   const [myName, setMyName] = useState<string>(storedRoom?.name ?? "");
   const [lobbyNotice, setLobbyNotice] = useState<string | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
+  const [incomingTaunt, setIncomingTaunt] = useState<{
+    text: string;
+    name: string;
+    at: number;
+    self?: boolean;
+  } | null>(null);
   const prevHandRef = useRef<string[]>([]);
+
+  // Auto-clear the floating taunt bubble after 2.5s.
+  useEffect(() => {
+    if (!incomingTaunt) return;
+    const timer = window.setTimeout(() => setIncomingTaunt(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [incomingTaunt]);
 
   useEffect(() => {
     if (!dealing) return;
@@ -250,6 +266,10 @@ export default function TongItsArena() {
     setDealing(true);
   }, [resetInteraction]);
 
+  const handleTaunt = useCallback((text: string, fromName: string) => {
+    setIncomingTaunt({ text, name: fromName, at: Date.now(), self: false });
+  }, []);
+
   const handleRoomClosed = useCallback((reason: RoomClosedReason) => {
     setRoomCode(null);
     setRoomRole(null);
@@ -274,8 +294,9 @@ export default function TongItsArena() {
     onRemoteGame: handleRemoteGame,
     onRemoteNewGame: handleRemoteNewGame,
     onRoomClosed: handleRoomClosed,
+    onTaunt: handleTaunt,
   });
-  const { sendGame, sendNewGame, leave: closeConnection } = room;
+  const { sendGame, sendNewGame, sendTaunt, leave: closeConnection } = room;
   useEffect(() => {
     sendGameRef.current = sendGame;
   }, [sendGame]);
@@ -444,6 +465,16 @@ export default function TongItsArena() {
     setDealing(true);
     },
     [closeConnection, resetInteraction],
+  );
+
+  const handleSendTaunt = useCallback(
+    (text: string) => {
+      setIncomingTaunt({ text, name: "You", at: Date.now(), self: true });
+      if (online) {
+        sendTaunt(text);
+      }
+    },
+    [online, sendTaunt],
   );
 
   const changeMode = useCallback(
@@ -728,6 +759,37 @@ export default function TongItsArena() {
 
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      // Auto Tong-its: if the bot's hand has no deadwood (all cards are in
+      // hidden Bahay groups), lay them down automatically.
+      const hiddenIds = (hiddenGroupsByPlayer.P2 ?? []).flat();
+      const botHand = game.hands.P2;
+      const nonHidden = botHand.filter((card) => !hiddenIds.includes(card.id));
+      const groups = hiddenGroupsByPlayer.P2 ?? [];
+      if (
+        game.turn === "P2" &&
+        botHand.length > 0 &&
+        nonHidden.length === 0 &&
+        groups.length > 0
+      ) {
+        let current = game;
+        for (const group of groups) {
+          if (current.status.kind !== "playing" || current.turn !== "P2") break;
+          const ids = group.filter((id) =>
+            current.hands.P2.some((card) => card.id === id),
+          );
+          if (ids.length < 3) continue;
+          const next = layBahay(current, ids);
+          if (next === current) continue;
+          current = next;
+        }
+        if (current !== game) {
+          if (cancelled) return;
+          setGame(current);
+          setHiddenGroupsByPlayer((prev) => ({ ...prev, P2: [] }));
+          return;
+        }
+      }
+
       const action = chooseAiAction(game);
       if (cancelled || !action) return;
       setGame(runAiAction(game, action, hiddenByPlayer));
@@ -737,7 +799,36 @@ export default function TongItsArena() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [game, mode, hiddenByPlayer]);
+  }, [game, mode, hiddenByPlayer, hiddenGroupsByPlayer]);
+
+  // Auto Tong-its for the human player: if every remaining card is part of a
+  // hidden Bahay, lay them all down automatically.
+  useEffect(() => {
+    if (!playing || !interactive) return;
+    const hiddenIds = (hiddenGroupsByPlayer[game.turn] ?? []).flat();
+    const hand = game.hands[game.turn];
+    const nonHidden = hand.filter((card) => !hiddenIds.includes(card.id));
+    const groups = hiddenGroupsByPlayer[game.turn] ?? [];
+    if (hand.length === 0 || nonHidden.length > 0 || groups.length === 0) return;
+
+    let current = game;
+    for (const group of groups) {
+      if (current.status.kind !== "playing") break;
+      const ids = group.filter((id) =>
+        current.hands[game.turn].some((card) => card.id === id),
+      );
+      if (ids.length < 3) continue;
+      const next = layBahay(current, ids);
+      if (next === current) continue;
+      current = next;
+    }
+    if (current !== game) {
+      setGame(current);
+      resetInteraction();
+      if (online) sendGame(current);
+      setHiddenGroupsByPlayer((prev) => ({ ...prev, [game.turn]: [] }));
+    }
+  }, [game, hiddenGroupsByPlayer, interactive, online, playing, resetInteraction, sendGame]);
 
   // Arcade callouts are derived from the last action, so no effect has to
   // synchronously flip state. A timer only marks the banner as dismissed.
@@ -1083,6 +1174,33 @@ export default function TongItsArena() {
                   </p>
                   <p className="mt-1.5 font-mono text-[8px] uppercase tracking-[0.16em] opacity-70 sm:text-[9px]">
                     {callout.subtitle}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Floating taunt bubble inside the board */}
+            {incomingTaunt && (
+              <div
+                className="pointer-events-none absolute z-40"
+                style={
+                  incomingTaunt.self
+                    ? { right: 16, bottom: 200 }
+                    : { right: 16, top: 64 }
+                }
+              >
+                <div className="taunt-float max-w-[180px] rounded-lg border-2 border-accent bg-paper/95 px-3 py-2 text-right shadow-[4px_4px_0_0_#101214] backdrop-blur-sm">
+                  <p className="font-mono text-[8px] uppercase tracking-[0.2em] text-accent">
+                    {incomingTaunt.name}
+                  </p>
+                  <p
+                    className={
+                      /^\p{Extended_Pictographic}+$/u.test(incomingTaunt.text.trim())
+                        ? "mt-0.5 text-5xl leading-none"
+                        : "mt-0.5 text-sm font-bold leading-tight tracking-[-0.02em] text-ink"
+                    }
+                  >
+                    {incomingTaunt.text}
                   </p>
                 </div>
               </div>
@@ -1528,6 +1646,14 @@ export default function TongItsArena() {
             >
               Reset session
             </button>
+          </div>
+
+          <div className="mt-5">
+            <TauntBar
+              onSend={handleSendTaunt}
+              incoming={incomingTaunt}
+              disabled={online && !(room.phase === "ready" && room.opponentPresent)}
+            />
           </div>
 
           <section className="mt-6">
