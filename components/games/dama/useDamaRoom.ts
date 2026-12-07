@@ -40,6 +40,7 @@ type UseDamaRoomOptions = {
   onRemoteGame: (session: DamaSession) => void;
   onRemoteNewGame: (scores?: DamaScores) => void;
   onRoomClosed: (reason: RoomClosedReason) => void;
+  onTaunt?: (text: string, fromName: string) => void;
 };
 
 export type DamaRoom = {
@@ -50,6 +51,7 @@ export type DamaRoom = {
   leave: () => void;
   sendGame: (session: DamaSession) => void;
   sendNewGame: (scores: DamaScores) => void;
+  sendTaunt: (text: string) => void;
 };
 
 /**
@@ -69,6 +71,7 @@ export function useDamaRoom({
   onRemoteGame,
   onRemoteNewGame,
   onRoomClosed,
+  onTaunt,
 }: UseDamaRoomOptions): DamaRoom {
   const [phase, setPhase] = useState<RoomPhase>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +81,7 @@ export function useDamaRoom({
   const channelRef = useRef<RealtimeChannel | null>(null);
   const sessionRef = useRef(session);
   const nameRef = useRef(name);
-  const handlers = useRef({ onRemoteGame, onRemoteNewGame, onRoomClosed });
+  const handlers = useRef({ onRemoteGame, onRemoteNewGame, onRoomClosed, onTaunt });
 
   // A different room (or no room) starts from a clean slate. Adjusting state
   // during render is React's pattern for resetting on a prop change.
@@ -101,8 +104,8 @@ export function useDamaRoom({
   }, [name]);
 
   useEffect(() => {
-    handlers.current = { onRemoteGame, onRemoteNewGame, onRoomClosed };
-  }, [onRemoteGame, onRemoteNewGame, onRoomClosed]);
+    handlers.current = { onRemoteGame, onRemoteNewGame, onRoomClosed, onTaunt };
+  }, [onRemoteGame, onRemoteNewGame, onRoomClosed, onTaunt]);
 
   useEffect(() => {
     if (!code || !role) return;
@@ -216,6 +219,13 @@ export function useDamaRoom({
         handlers.current.onRemoteNewGame(readScores(data.scores));
       });
 
+      room.subscribe("taunt", (message) => {
+        const data = (message.data ?? {}) as { text?: unknown; name?: unknown };
+        const text = typeof data.text === "string" ? data.text : "";
+        const fromName = typeof data.name === "string" ? data.name : "Opponent";
+        if (text) handlers.current.onTaunt?.(text, fromName);
+      });
+
       room.subscribe("sync-request", () => {
         void room
           .publish("game", toWire(sessionRef.current))
@@ -263,6 +273,12 @@ export function useDamaRoom({
       .catch(() => undefined);
   }, []);
 
+  const sendTaunt = useCallback((text: string) => {
+    void channelRef.current
+      ?.publish("taunt", { text, name: nameRef.current || defaultNameFor(role ?? "host") })
+      .catch(() => undefined);
+  }, [role]);
+
   const leave = useCallback(() => {
     channelRef.current = null;
     setPhase("idle");
@@ -279,5 +295,6 @@ export function useDamaRoom({
     leave,
     sendGame,
     sendNewGame,
+    sendTaunt,
   };
 }

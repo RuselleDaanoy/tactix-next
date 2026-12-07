@@ -13,6 +13,7 @@
 
 import {
   chowOverlapTargets,
+  deadwoodFor,
   topDiscard,
   type TongItsGame,
 } from "@/utils/games/tong-its/engine";
@@ -29,7 +30,8 @@ export type AiAction =
   | { type: "chow"; cardIds: string[]; targetMeldId?: string }
   | { type: "bahay"; cardIds: string[] }
   | { type: "sapaw"; cardIds: string[]; targetMeldId: string }
-  | { type: "discard"; cardId: string };
+  | { type: "discard"; cardId: string }
+  | { type: "fight" };
 
 function cardPoints(cards: readonly Card[]): number {
   return cards.reduce((sum, card) => sum + card.rank, 0);
@@ -92,6 +94,16 @@ export function chooseAiAction(game: TongItsGame): AiAction | null {
           cardIds: [],
           targetMeldId: overlaps[0].id,
         };
+      }
+    }
+
+    // Fight when the bot's deadwood is low enough to believe it beats the
+    // opponent's hand.
+    const hasBahay = game.melds.some((meld) => meld.owner === game.turn);
+    if (hasBahay) {
+      const deadwoodTotal = deadwoodFor(game.hands[game.turn]).total;
+      if (deadwoodTotal <= 20) {
+        return { type: "fight" };
       }
     }
 

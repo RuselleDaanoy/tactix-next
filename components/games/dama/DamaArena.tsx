@@ -17,6 +17,7 @@ import DamaPromotionModal from "@/components/games/dama/DamaPromotionModal";
 import DamaResultModal from "@/components/games/dama/DamaResultModal";
 import DamaRulesModal from "@/components/games/dama/DamaRulesModal";
 import DamaScoreboard from "@/components/games/dama/DamaScoreboard";
+import TauntBar from "@/components/games/TauntBar";
 import {
   useDamaRoom,
   type RoomClosedReason,
@@ -75,6 +76,12 @@ export default function DamaArena() {
   const [myName, setMyName] = useState<string>(storedRoom?.name ?? "");
   const [lobbyNotice, setLobbyNotice] = useState<string | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
+  const [incomingTaunt, setIncomingTaunt] = useState<{
+    text: string;
+    name: string;
+    at: number;
+    self?: boolean;
+  } | null>(null);
 
   const online = mode === "online";
   const myPlayer: Player = online && roomRole === "guest" ? "P2" : "P1";
@@ -95,6 +102,16 @@ export default function DamaArena() {
 
   // A room that lost its opponent (or never got one) is closed on the spot,
   // so the only live rooms are the ones actually being played.
+  const handleTaunt = useCallback((text: string, fromName: string) => {
+    setIncomingTaunt({ text, name: fromName, at: Date.now(), self: false });
+  }, []);
+
+  useEffect(() => {
+    if (!incomingTaunt) return;
+    const timer = window.setTimeout(() => setIncomingTaunt(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [incomingTaunt]);
+
   const handleRoomClosed = useCallback((reason: RoomClosedReason) => {
     setRoomCode(null);
     setRoomRole(null);
@@ -118,8 +135,9 @@ export default function DamaArena() {
     onRemoteGame: handleRemoteGame,
     onRemoteNewGame: handleRemoteNewGame,
     onRoomClosed: handleRoomClosed,
+    onTaunt: handleTaunt,
   });
-  const { sendGame, sendNewGame, leave: closeConnection } = room;
+  const { sendGame, sendNewGame, sendTaunt, leave: closeConnection } = room;
 
   const gameOver = game.status.kind !== "playing";
   const { board, turn, status } = game;
@@ -357,6 +375,16 @@ export default function DamaArena() {
     statusText = `${labelFor(turn)} to move`;
   }
 
+  const handleSendTaunt = useCallback(
+    (text: string) => {
+      setIncomingTaunt({ text, name: "You", at: Date.now(), self: true });
+      if (online) {
+        sendTaunt(text);
+      }
+    },
+    [online, sendTaunt],
+  );
+
   const showLobby = online && !roomCode;
 
   return (
@@ -463,7 +491,7 @@ export default function DamaArena() {
               </span>
             </div>
 
-            <div className="mt-5">
+            <div className="relative mt-5 overflow-hidden">
               <DamaBoard
                 board={board}
                 selected={selected}
@@ -475,6 +503,31 @@ export default function DamaArena() {
                 interactive={interactive}
                 flipped={online && myPlayer === "P2"}
               />
+              {incomingTaunt && (
+                <div
+                  className="pointer-events-none absolute z-40"
+                  style={
+                    incomingTaunt.self
+                      ? { right: 16, bottom: 200 }
+                      : { right: 16, top: 64 }
+                  }
+                >
+                  <div className="taunt-float max-w-[180px] rounded-lg border-2 border-accent bg-paper/95 px-3 py-2 text-right shadow-[4px_4px_0_0_#101214] backdrop-blur-sm">
+                    <p className="font-mono text-[8px] uppercase tracking-[0.2em] text-accent">
+                      {incomingTaunt.name}
+                    </p>
+                    <p
+                      className={
+                        /^\p{Extended_Pictographic}+$/u.test(incomingTaunt.text.trim())
+                          ? "mt-0.5 text-5xl leading-none"
+                          : "mt-0.5 text-sm font-bold leading-tight tracking-[-0.02em] text-ink"
+                      }
+                    >
+                      {incomingTaunt.text}
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
 
             <p className="mt-3 font-mono text-[9px] uppercase leading-relaxed tracking-[0.16em] text-ink/45">
@@ -563,7 +616,15 @@ export default function DamaArena() {
           </button>
         </div>
 
-        <section className="mt-6">
+        <div className="mt-5">
+          <TauntBar
+            onSend={handleSendTaunt}
+            incoming={incomingTaunt}
+            disabled={online && !(room.phase === "ready" && room.opponentPresent)}
+          />
+        </div>
+
+        <div className="mt-5 border-t-2 border-ink pt-4">
           <h3 className="border-b border-ink/20 pb-1 font-mono text-[10px] uppercase tracking-[0.22em] text-ink/60">
             Remember
           </h3>
@@ -601,7 +662,7 @@ export default function DamaArena() {
               </li>
             ))}
           </ul>
-        </section>
+        </div>
 
         <p className="mt-6 border-t border-ink/15 pt-3 font-mono text-[9px] uppercase leading-relaxed tracking-[0.18em] text-ink/40">
           Filipino Dama · 8×8 · {PIECES_PER_SIDE} pieces · forced longest capture

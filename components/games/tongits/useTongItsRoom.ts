@@ -32,6 +32,7 @@ type UseTongItsRoomOptions = {
   onRemoteGame: (game: TongItsGame) => void;
   onRemoteNewGame: (scores?: TongItsGame["scores"]) => void;
   onRoomClosed: (reason: RoomClosedReason) => void;
+  onTaunt?: (text: string, fromName: string) => void;
 };
 
 export type TongItsRoom = {
@@ -42,6 +43,7 @@ export type TongItsRoom = {
   leave: () => void;
   sendGame: (game: TongItsGame) => void;
   sendNewGame: (scores: TongItsGame["scores"]) => void;
+  sendTaunt: (text: string) => void;
 };
 
 export function useTongItsRoom({
@@ -52,6 +54,7 @@ export function useTongItsRoom({
   onRemoteGame,
   onRemoteNewGame,
   onRoomClosed,
+  onTaunt,
 }: UseTongItsRoomOptions): TongItsRoom {
   const [phase, setPhase] = useState<RoomPhase>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -61,7 +64,7 @@ export function useTongItsRoom({
   const channelRef = useRef<RealtimeChannel | null>(null);
   const gameRef = useRef(game);
   const nameRef = useRef(name);
-  const handlers = useRef({ onRemoteGame, onRemoteNewGame, onRoomClosed });
+  const handlers = useRef({ onRemoteGame, onRemoteNewGame, onRoomClosed, onTaunt });
 
   const roomKey = code && role ? `${role}:${code}` : null;
   const [activeRoomKey, setActiveRoomKey] = useState<string | null>(roomKey);
@@ -82,8 +85,8 @@ export function useTongItsRoom({
   }, [name]);
 
   useEffect(() => {
-    handlers.current = { onRemoteGame, onRemoteNewGame, onRoomClosed };
-  }, [onRemoteGame, onRemoteNewGame, onRoomClosed]);
+    handlers.current = { onRemoteGame, onRemoteNewGame, onRoomClosed, onTaunt };
+  }, [onRemoteGame, onRemoteNewGame, onRoomClosed, onTaunt]);
 
   useEffect(() => {
     if (!code || !role) return;
@@ -179,6 +182,13 @@ export function useTongItsRoom({
         if (next) handlers.current.onRemoteGame(next);
       });
 
+      room.subscribe("taunt", (message) => {
+        const data = (message.data ?? {}) as { text?: unknown; name?: unknown };
+        const text = typeof data.text === "string" ? data.text : "";
+        const fromName = typeof data.name === "string" ? data.name : "Opponent";
+        if (text) handlers.current.onTaunt?.(text, fromName);
+      });
+
       room.subscribe("new-game", (message) => {
         const data = (message.data ?? {}) as { scores?: unknown };
         const raw = data.scores;
@@ -227,6 +237,12 @@ export function useTongItsRoom({
     void channelRef.current?.publish("new-game", { scores }).catch(() => undefined);
   }, []);
 
+  const sendTaunt = useCallback((text: string) => {
+    void channelRef.current
+      ?.publish("taunt", { text, name: nameRef.current || defaultNameFor(role ?? "host") })
+      .catch(() => undefined);
+  }, [role]);
+
   const leave = useCallback(() => {
     channelRef.current = null;
     setPhase("idle");
@@ -240,9 +256,9 @@ export function useTongItsRoom({
     error,
     opponentPresent,
     opponentName,
-    leave,
+        leave,
     sendGame,
     sendNewGame,
+    sendTaunt,
   };
-
 }
