@@ -46,9 +46,13 @@ export function fromWire(value: unknown): TongItsGame | null {
     phase: raw.phase,
     status: raw.status as TongItsGame["status"],
     lastStockDrawBy: raw.lastStockDrawBy ?? null,
+    fightBlocked:
+      (raw.fightBlocked as TongItsGame["fightBlocked"]) ?? {
+        P1: false,
+        P2: false,
+      },
     scores: readTongItsScores(raw.scores),
     eventSeq: raw.eventSeq,
     lastEvent: (raw.lastEvent ?? null) as TongItsGame["lastEvent"],
   };
-
 }

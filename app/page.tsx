@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import DamaArena from "@/components/games/dama/DamaArena";
+import dynamic from "next/dynamic";
 import GameSwitcher, { type GameId } from "@/components/games/GameSwitcher";
 import TicTacToeArena from "@/components/games/tic-tac-toe/TicTacToeArena";
-import TongItsArena from "@/components/games/tongits/TongItsArena";
+
+const DamaArena = dynamic(() => import("@/components/games/dama/DamaArena"));
+const TongItsArena = dynamic(() => import("@/components/games/tongits/TongItsArena"));
 
 const GAME_COPY: Record<
   GameId,

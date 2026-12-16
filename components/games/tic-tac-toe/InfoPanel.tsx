@@ -82,7 +82,7 @@ export default function InfoPanel() {
         <h3 className="border-b border-ink/20 pb-1 font-mono text-[10px] uppercase tracking-[0.22em] text-ink/60">
           Controls & features
         </h3>
-        <dl className="mt-3 space-y-3">
+        <div className="mt-3 space-y-3">
           {FEATURES.map(({ icon: Icon, label, body }) => (
             <div key={label} className="flex gap-2.5">
               <Icon
@@ -90,16 +90,16 @@ export default function InfoPanel() {
                 aria-hidden
               />
               <div>
-                <dt className="font-mono text-[10px] font-bold uppercase tracking-[0.12em]">
+                <p className="font-mono text-[10px] font-bold uppercase tracking-[0.12em]">
                   {label}
-                </dt>
-                <dd className="mt-0.5 text-xs leading-relaxed text-ink/60">
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-ink/60">
                   {body}
-                </dd>
+                </p>
               </div>
             </div>
           ))}
-        </dl>
+        </div>
       </section>
 
       <p className="mt-6 border-t border-ink/15 pt-3 font-mono text-[9px] uppercase leading-relaxed tracking-[0.18em] text-ink/40">

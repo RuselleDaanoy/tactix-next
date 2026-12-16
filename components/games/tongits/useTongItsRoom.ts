@@ -42,7 +42,7 @@ export type TongItsRoom = {
   opponentName: string | null;
   leave: () => void;
   sendGame: (game: TongItsGame) => void;
-  sendNewGame: (scores: TongItsGame["scores"]) => void;
+  sendNewGame: (game: TongItsGame) => void;
   sendTaunt: (text: string) => void;
 };
 
@@ -190,13 +190,15 @@ export function useTongItsRoom({
       });
 
       room.subscribe("new-game", (message) => {
-        const data = (message.data ?? {}) as { scores?: unknown };
+        const data = (message.data ?? {}) as { scores?: unknown; game?: unknown };
         const raw = data.scores;
         const scores =
           raw && typeof raw === "object"
             ? (raw as TongItsGame["scores"])
             : undefined;
+        const next = fromWire(data.game);
         handlers.current.onRemoteNewGame(scores);
+        if (next) handlers.current.onRemoteGame(next);
       });
 
       room.subscribe("sync-request", () => {
@@ -233,8 +235,10 @@ export function useTongItsRoom({
     void channelRef.current?.publish("game", toWire(next)).catch(() => undefined);
   }, []);
 
-  const sendNewGame = useCallback((scores: TongItsGame["scores"]) => {
-    void channelRef.current?.publish("new-game", { scores }).catch(() => undefined);
+  const sendNewGame = useCallback((next: TongItsGame) => {
+    void channelRef.current
+      ?.publish("new-game", { scores: next.scores, game: toWire(next) })
+      .catch(() => undefined);
   }, []);
 
   const sendTaunt = useCallback((text: string) => {
@@ -256,7 +260,7 @@ export function useTongItsRoom({
     error,
     opponentPresent,
     opponentName,
-        leave,
+    leave,
     sendGame,
     sendNewGame,
     sendTaunt,
