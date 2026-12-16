@@ -71,6 +71,8 @@ export type TongItsGame = {
   status: TongItsStatus;
   /** The player who drew the stockpile's final card, used for tie-breaks. */
   lastStockDrawBy: Player | null;
+  /** Players whose Bahay an opponent sapawed may not call Fight this round. */
+  fightBlocked: Record<Player, boolean>;
   scores: TongItsScores;
   eventSeq: number;
   lastEvent: GameEvent | null;
@@ -99,6 +101,7 @@ export function createGame(
     phase: "draw",
     status: { kind: "playing" },
     lastStockDrawBy: null,
+    fightBlocked: { P1: false, P2: false },
     scores: { ...scores },
     eventSeq: 0,
     lastEvent: null,
@@ -123,19 +126,44 @@ export function adjustDeadwoodHidden(
     (card) => !hiddenSet.has(card.id),
   );
   const newDw = deadwoodFor(newCards);
-  const other: Player = player === "P1" ? "P2" : "P1";
+  const other = opponent(player);
   const otherTotal = game.status.deadwood[other].total;
 
-  let winner = game.status.winner;
-  if (newDw.total < otherTotal) winner = player;
-  else if (newDw.total > otherTotal) winner = other;
+  const originalWinner = game.status.winner;
+  let winner = originalWinner;
+  let tie = game.status.tie;
+  if (newDw.total < otherTotal) {
+    winner = player;
+    tie = false;
+  } else if (newDw.total > otherTotal) {
+    winner = other;
+    tie = false;
+  } else {
+    tie = true;
+    winner =
+      game.lastEvent?.kind === "fight"
+        ? opponent(game.lastEvent.by)
+        : game.status.drawnLastBy;
+  }
+
+  // Keep the series tally in sync when the hidden Bahay flips the round.
+  let scores = game.scores;
+  if (winner !== originalWinner) {
+    scores = {
+      ...game.scores,
+      [originalWinner]: Math.max(0, game.scores[originalWinner] - 1),
+      [winner]: game.scores[winner] + 1,
+    };
+  }
 
   return {
     ...game,
+    scores,
     status: {
       ...game.status,
       deadwood: { ...game.status.deadwood, [player]: newDw },
       winner,
+      tie,
     },
   };
 }
@@ -400,11 +428,18 @@ export function laySapaw(
   );
   const nextHand = withoutCards(hand, cardIds);
 
+  // Sapaw on the opponent's Bahay blocks that owner from calling Fight.
+  const fightBlocked =
+    target.owner !== game.turn
+      ? { ...game.fightBlocked, [target.owner]: true }
+      : game.fightBlocked;
+
   const next: TongItsGame = {
     ...game,
     hands: { ...game.hands, [game.turn]: nextHand },
     melds,
     phase: "act",
+    fightBlocked,
   };
 
   const finished: TongItsGame =
@@ -430,13 +465,13 @@ export function fight(
   hiddenByPlayer?: Partial<Record<Player, readonly string[]>>,
 ): TongItsGame {
   if (!isPlaying(game) || game.phase !== "draw") return game;
+  if (game.fightBlocked?.[player]) return game;
 
   const hasBahay = (entry: Player): boolean =>
     game.melds.some((meld) => meld.owner === entry) ||
     (hiddenByPlayer?.[entry]?.length ?? 0) > 0;
   if (!hasBahay(player)) return game;
 
-  const eligible = (["P1", "P2"] as Player[]).filter(hasBahay);
   const hiddenIds = (entry: Player): Set<string> =>
     new Set(hiddenByPlayer?.[entry] ?? []);
   const deadwood: Record<Player, Deadwood> = {
@@ -444,23 +479,13 @@ export function fight(
     P2: deadwoodFor(game.hands.P2.filter((card) => !hiddenIds("P2").has(card.id))),
   };
 
-  let lowest = Infinity;
-  let winner: Player = player;
-  let tied = false;
-  for (const entry of eligible) {
-    if (deadwood[entry].total < lowest) {
-      lowest = deadwood[entry].total;
-      winner = entry;
-      tied = false;
-    } else if (deadwood[entry].total === lowest) {
-      tied = true;
-    }
-  }
-  if (tied) {
-    const opponentPlayer = opponent(player);
-    if (eligible.includes(opponentPlayer)) winner = opponentPlayer;
-  }
-  if (eligible.length === 0) winner = player;
+  // Compare both hands. On a tie, the player who called Fight loses.
+  const tied = deadwood.P1.total === deadwood.P2.total;
+  const winner: Player = tied
+    ? opponent(player)
+    : deadwood.P1.total < deadwood.P2.total
+      ? "P1"
+      : "P2";
 
   const drawnLastBy = game.lastStockDrawBy ?? player;
   const status: Extract<TongItsStatus, { kind: "deadwood" }> = {

@@ -64,7 +64,7 @@ export default function GameSwitcher({ game, onChange }: GameSwitcherProps) {
               <span
                 className={[
                   "mt-0.5 block truncate font-mono text-[9px] uppercase tracking-[0.1em]",
-                  active ? "text-paper/55" : "text-ink/45",
+                  active ? "text-paper/70" : "text-ink/60",
                 ].join(" ")}
               >
                 {item.detail}

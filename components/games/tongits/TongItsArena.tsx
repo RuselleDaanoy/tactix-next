@@ -39,11 +39,11 @@ import {
   type AiAction,
 } from "@/utils/games/tong-its/aiPlayer";
 import {
-  cardLabel,
-  opponent,
-  sortByRank,
-  sortBySuit,
-  type Card,
+   cardLabel,
+   opponent,
+   sortByRank,
+   sortBySuit,
+   type Card,
   type Player,
 } from "@/utils/games/tong-its/deck";
 import {
@@ -271,7 +271,7 @@ export default function TongItsArena() {
   }, []);
 
   const handleRoomClosed = useCallback((reason: RoomClosedReason) => {
-    setRoomCode(null);
+        setRoomCode(null);
     setRoomRole(null);
     storeTongItsRoom(null);
     setGame(createGame());
@@ -283,7 +283,7 @@ export default function TongItsArena() {
       reason === "opponent-left"
         ? "Your opponent left, so that room was closed."
         : "Nobody joined that room, so it was closed. Create a fresh one.",
-    );
+     );
   }, [resetInteraction]);
 
   const room = useTongItsRoom({
@@ -309,9 +309,9 @@ export default function TongItsArena() {
   const labelFor = useCallback(
     (player: Player) => {
       if (mode === "ai") return player === "P1" ? "You" : "Tong-its Bot";
-      if (online) return player === myPlayer ? myLabel : opponentLabel;
+            if (online) return player === myPlayer ? myLabel : opponentLabel;
       return player === "P1" ? "Player 1" : "Player 2";
-    },
+     },
     [mode, myLabel, myPlayer, online, opponentLabel],
   );
 
@@ -398,20 +398,21 @@ export default function TongItsArena() {
   const canFight =
     interactive &&
     isDrawPhase &&
+    !game.fightBlocked?.[game.turn] &&
     (game.melds.some((meld) => meld.owner === game.turn) ||
       (hiddenByPlayer[game.turn]?.length ?? 0) > 0);
 
   const newRound = useCallback(
     (scores = game.scores) => {
-      setGame(createGame(scores));
+      const nextGame = createGame(scores);
+      setGame(nextGame);
       resetInteraction();
       setShowResult(false);
       setDismissedCallout(0);
       setCurtain(false);
       setHiddenGroupsByPlayer({ P1: [], P2: [] });
-    setDealing(true);
       setDealing(true);
-      if (online && roomCode) sendNewGame(scores);
+      if (online && roomCode) sendNewGame(nextGame);
     },
     [game.scores, online, resetInteraction, roomCode, sendNewGame],
   );
@@ -444,7 +445,7 @@ export default function TongItsArena() {
       resetInteraction();
       setShowResult(false);
       setHiddenGroupsByPlayer({ P1: [], P2: [] });
-    setDealing(true);
+      setDealing(true);
     },
     [closeConnection, resetInteraction],
   );
@@ -462,7 +463,7 @@ export default function TongItsArena() {
       resetInteraction();
       setShowResult(false);
       setHiddenGroupsByPlayer({ P1: [], P2: [] });
-    setDealing(true);
+      setDealing(true);
     },
     [closeConnection, resetInteraction],
   );
@@ -679,16 +680,22 @@ export default function TongItsArena() {
       if (!interactive || !isActPhase) return;
       const target = game.melds.find((meld) => meld.id === meldId);
       if (!target) return;
-      const card = hand.find((entry) => entry.id === cardId);
-      if (!card) return;
-      if (!canExtendMeld(target, [card])) return;
-      const next = laySapaw(game, [cardId], meldId);
+      const ids =
+        selected.includes(cardId) && selected.length > 0
+          ? selected
+          : [cardId];
+      const picked = ids
+        .map((id) => hand.find((entry) => entry.id === id))
+        .filter((card): card is Card => Boolean(card));
+      if (picked.length !== ids.length) return;
+      if (!canExtendMeld(target, picked)) return;
+      const next = laySapaw(game, ids, meldId);
       if (next === game) return;
       setGame(next);
       resetInteraction();
       if (online) sendGame(next);
     },
-    [game, hand, interactive, isActPhase, online, resetInteraction, sendGame],
+    [game, hand, interactive, isActPhase, online, resetInteraction, selected, sendGame],
   );
 
   const handleFight = useCallback(() => {
@@ -791,8 +798,26 @@ export default function TongItsArena() {
       }
 
       const action = chooseAiAction(game);
-      if (cancelled || !action) return;
-      setGame(runAiAction(game, action, hiddenByPlayer));
+      if (cancelled) return;
+      if (action) {
+        const next = runAiAction(game, action, hiddenByPlayer);
+        if (next !== game) {
+          setGame(next);
+          return;
+        }
+      }
+
+      // Safety net: if no action advances the game, draw or discard so the bot
+      // never freezes in a thinking state.
+      if (game.phase === "draw" && game.stock.length > 0) {
+        setGame(drawFromStock(game));
+        return;
+      }
+      if (game.phase === "act" && game.hands[game.turn].length > 0) {
+        setGame(
+          discardCard(game, game.hands[game.turn][0].id, hiddenByPlayer),
+        );
+      }
     }, 720 + Math.random() * 480);
 
     return () => {
@@ -822,12 +847,16 @@ export default function TongItsArena() {
       if (next === current) continue;
       current = next;
     }
-    if (current !== game) {
+    if (current === game) return;
+
+    const turn = game.turn;
+    const timer = window.setTimeout(() => {
       setGame(current);
       resetInteraction();
       if (online) sendGame(current);
-      setHiddenGroupsByPlayer((prev) => ({ ...prev, [game.turn]: [] }));
-    }
+      setHiddenGroupsByPlayer((prev) => ({ ...prev, [turn]: [] }));
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [game, hiddenGroupsByPlayer, interactive, online, playing, resetInteraction, sendGame]);
 
   // Arcade callouts are derived from the last action, so no effect has to
@@ -842,6 +871,15 @@ export default function TongItsArena() {
         key: event.seq + 1_000_000,
         kind: "tongits",
         subtitle: `${labelFor(game.status.winner)} empties their hand`,
+      };
+    }
+
+    if (game.status.kind === "deadwood" && event.kind === "fight") {
+      if (event.seq <= dismissedCallout) return null;
+      return {
+        key: event.seq,
+        kind: "fight",
+        subtitle: `${labelFor(event.by)} calls FIGHT!`,
       };
     }
 
@@ -879,10 +917,12 @@ export default function TongItsArena() {
   // Let the TONG-ITS! banner land before the result card takes over.
   useEffect(() => {
     if (game.status.kind === "playing") return;
-    const delay = game.status.kind === "tongits" ? 1200 : 750;
+    const isFight =
+      game.status.kind === "deadwood" && game.lastEvent?.kind === "fight";
+    const delay = game.status.kind === "tongits" ? 1200 : isFight ? 1800 : 750;
     const timer = window.setTimeout(() => setShowResult(true), delay);
     return () => window.clearTimeout(timer);
-  }, [game.status]);
+  }, [game.status, game.lastEvent]);
 
   useEffect(() => {
     if (game.status.kind !== "tongits") return;
@@ -951,14 +991,6 @@ export default function TongItsArena() {
       ? "Draw or chow"
       : "Round over";
 
-  const opponentBadge = !playing
-    ? "Round over"
-    : game.turn === viewOpponent
-      ? mode === "ai"
-        ? "Thinking…"
-        : "To move"
-      : "Waiting";
-
   const handHint = !playing
     ? "Round complete — play again to reshuffle."
     : !interactive
@@ -981,8 +1013,14 @@ export default function TongItsArena() {
       isActPhase &&
       draggedCardId !== null &&
       (() => {
-        const card = hand.find((entry) => entry.id === draggedCardId);
-        return Boolean(card && canExtendMeld(meld, [card]));
+        const ids =
+          selected.includes(draggedCardId) && selected.length > 0
+            ? selected
+            : [draggedCardId];
+        const picked = ids
+          .map((id) => hand.find((entry) => entry.id === id))
+          .filter((card): card is Card => Boolean(card));
+        return picked.length === ids.length && canExtendMeld(meld, picked);
       })();
 
     return (
@@ -1014,12 +1052,17 @@ export default function TongItsArena() {
     );
   };
 
-  const opponentMelds = game.melds.filter(
-    (meld) => meld.owner === viewOpponent,
-  );
   const playerMelds = game.melds.filter((meld) => meld.owner === viewPlayer);
-  const discardHistory = game.discards.slice(-4, -1).reverse();
+  const opponentMelds = game.melds.filter((meld) => meld.owner === viewOpponent);
   const fanSize = Math.min(opponentHand.length, 13);
+  const opponentBadge = !playing
+    ? "Round over"
+    : game.turn === viewOpponent
+      ? mode === "ai"
+        ? "Thinking…"
+        : "To move"
+      : "Waiting";
+  const discardHistory = game.discards.slice(-4, -1).reverse();
 
   return (
     <>

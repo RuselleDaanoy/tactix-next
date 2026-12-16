@@ -98,9 +98,10 @@ export function chooseAiAction(game: TongItsGame): AiAction | null {
     }
 
     // Fight when the bot's deadwood is low enough to believe it beats the
-    // opponent's hand.
+    // opponent's hand. A blocked bot must draw instead.
     const hasBahay = game.melds.some((meld) => meld.owner === game.turn);
-    if (hasBahay) {
+    const blocked = game.fightBlocked?.[game.turn] ?? false;
+    if (hasBahay && !blocked) {
       const deadwoodTotal = deadwoodFor(game.hands[game.turn]).total;
       if (deadwoodTotal <= 20) {
         return { type: "fight" };
