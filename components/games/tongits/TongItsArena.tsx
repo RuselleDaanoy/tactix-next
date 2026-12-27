@@ -47,7 +47,6 @@ import {
   type Player,
 } from "@/utils/games/tong-its/deck";
 import {
-  adjustDeadwoodHidden,
   chow,
   chowOverlapTargets,
   createGame,
@@ -72,6 +71,7 @@ import {
 import {
   canExtendMeld,
   classifyMeld,
+  findBestMelds,
   type ExposedMeld,
 } from "@/utils/games/tong-its/meldValidator";
 
@@ -101,11 +101,7 @@ const CALLOUT_TEXT: Record<CalloutKind, string> = {
 
 const CONFETTI_COLORS = ["#0f9d6e", "#101214", "#f4f2ec", "#7ce3bd"];
 
-function runAiAction(
-  game: TongItsGame,
-  action: AiAction,
-  hiddenByPlayer?: Partial<Record<Player, readonly string[]>>,
-): TongItsGame {
+function runAiAction(game: TongItsGame, action: AiAction): TongItsGame {
   switch (action.type) {
     case "draw":
       return drawFromStock(game);
@@ -116,10 +112,38 @@ function runAiAction(
     case "sapaw":
       return laySapaw(game, action.cardIds, action.targetMeldId);
     case "discard":
-      return discardCard(game, action.cardId, hiddenByPlayer);
+      return discardCard(game, action.cardId);
     case "fight":
-      return fight(game, game.turn, hiddenByPlayer);
+      return fight(game, game.turn);
   }
+}
+
+/**
+ * Auto Tong-its: when every card in the player's hand fits a legal Bahay, lay
+ * all of them down at once. Any leftover card would be deadwood instead.
+ */
+function layAllHiddenMelds(game: TongItsGame, player: Player): TongItsGame {
+  if (game.status.kind !== "playing" || game.turn !== player) return game;
+  const hand = game.hands[player];
+  if (hand.length === 0) return game;
+
+  const groups = findBestMelds(hand);
+  if (groups.length === 0) return game;
+  const covered = groups.reduce((sum, group) => sum + group.length, 0);
+  if (covered < hand.length) return game;
+
+  let current = game;
+  for (const group of groups) {
+    if (current.status.kind !== "playing" || current.turn !== player) break;
+    const ids = group
+      .map((card) => card.id)
+      .filter((id) => current.hands[player].some((card) => card.id === id));
+    if (ids.length < 3) continue;
+    const next = layBahay(current, ids);
+    if (next === current) continue;
+    current = next;
+  }
+  return current;
 }
 
 function ActionButton({
@@ -128,30 +152,41 @@ function ActionButton({
   icon,
   enabled,
   onClick,
+  blocked = false,
 }: {
   label: string;
   sublabel?: string;
   icon: ReactNode;
   enabled: boolean;
   onClick: () => void;
+  blocked?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={!enabled}
+      title={blocked ? "Being sapawed — cannot fight this turn" : undefined}
       aria-label={sublabel ? `${label} / ${sublabel}` : label}
       className={[
-        "flex h-[52px] flex-col items-center justify-center gap-0.5 border-2 px-0.5 font-mono text-[8px] font-bold uppercase leading-none tracking-[0.06em] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:translate-y-px sm:text-[9px]",
+        "relative flex h-[52px] flex-col items-center justify-center gap-0.5 border-2 px-0.5 font-mono text-[8px] font-bold uppercase leading-none tracking-[0.06em] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:translate-y-px sm:text-[9px]",
         enabled
           ? "border-accent bg-accent text-white hover:border-ink hover:bg-ink"
-          : "cursor-not-allowed border-ink/15 bg-paper/30 text-ink/30",
+          : blocked
+            ? "cursor-not-allowed border-amber-400/70 bg-amber-400/15 text-amber-300"
+            : "cursor-not-allowed border-ink/15 bg-paper/30 text-ink/30",
       ].join(" ")}
     >
+      {blocked && (
+        <span
+          aria-hidden
+          className="absolute right-1 top-1 h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400"
+        />
+      )}
       {icon}
       <span>{label}</span>
       {sublabel && (
-        <span className="text-[7px] font-normal opacity-70">{sublabel}</span>
+        <span className="text-[7px] font-normal opacity-80">{sublabel}</span>
       )}
     </button>
   );
@@ -232,27 +267,13 @@ export default function TongItsArena() {
   const hand = game.hands[viewPlayer];
   const opponentHand = game.hands[viewOpponent];
 
-  const sendGameRef = useRef<((game: TongItsGame) => void) | null>(null);
-
   const handleRemoteGame = useCallback(
     (next: TongItsGame) => {
-      let adjusted = next;
-      if (online && next.status.kind === "deadwood") {
-        const hiddenIds = (hiddenGroupsByPlayer[myPlayer] ?? [])
-          .flat()
-          .filter((id) => next.hands[myPlayer].some((card) => card.id === id));
-        adjusted = adjustDeadwoodHidden(next, myPlayer, hiddenIds);
-      }
-      setGame(adjusted);
+      setGame(next);
       resetInteraction();
       setShowResult(false);
-      // Fold our own private hidden Bahay into a deadwood result computed by
-      // the other client, then publish the corrected state back once.
-      if (adjusted !== next && sendGameRef.current) {
-        sendGameRef.current(adjusted);
-      }
     },
-    [hiddenGroupsByPlayer, myPlayer, online, resetInteraction],
+    [resetInteraction],
   );
 
   const handleRemoteNewGame = useCallback((scores?: TongItsGame["scores"]) => {
@@ -297,9 +318,6 @@ export default function TongItsArena() {
     onTaunt: handleTaunt,
   });
   const { sendGame, sendNewGame, sendTaunt, leave: closeConnection } = room;
-  useEffect(() => {
-    sendGameRef.current = sendGame;
-  }, [sendGame]);
   const showLobby = online && !roomCode;
 
   const myLabel = myName || (roomRole ? defaultNameFor(roomRole) : "You");
@@ -349,17 +367,6 @@ export default function TongItsArena() {
     [hiddenGroupsByPlayer, viewPlayer, hand],
   );
 
-  const hiddenByPlayer = useMemo(() => {
-    const map: Partial<Record<Player, string[]>> = {};
-    const players: Player[] = online ? [myPlayer] : ["P1", "P2"];
-    for (const p of players) {
-      const ids = (hiddenGroupsByPlayer[p] ?? [])
-        .flat()
-        .filter((id) => game.hands[p].some((card) => card.id === id));
-      if (ids.length > 0) map[p] = ids;
-    }
-    return map;
-  }, [hiddenGroupsByPlayer, game.hands, myPlayer, online]);
   const hiddenHandCards = displayHand.filter((card) => hiddenCardIds.has(card.id));
   const normalHandCards = displayHand.filter(
     (card) => !hiddenCardIds.has(card.id),
@@ -395,12 +402,19 @@ export default function TongItsArena() {
     isActPhase &&
     selectedCards.length >= 3 &&
     Boolean(meldKind);
+  const turnHasExposedBahay = game.melds.some(
+    (meld) => meld.owner === game.turn,
+  );
+  const turnFightBlocked = Boolean(game.fightBlocked?.[game.turn]);
+  const viewerHasExposedBahay = game.melds.some(
+    (meld) => meld.owner === viewPlayer,
+  );
+  const viewerFightBlocked = Boolean(game.fightBlocked?.[viewPlayer]);
   const canFight =
     interactive &&
     isDrawPhase &&
-    !game.fightBlocked?.[game.turn] &&
-    (game.melds.some((meld) => meld.owner === game.turn) ||
-      (hiddenByPlayer[game.turn]?.length ?? 0) > 0);
+    turnHasExposedBahay &&
+    !turnFightBlocked;
 
   const newRound = useCallback(
     (scores = game.scores) => {
@@ -659,7 +673,7 @@ export default function TongItsArena() {
       if (!interactive || !isActPhase) return;
       const card = hand.find((entry) => entry.id === cardId);
       if (!card) return;
-      const next = discardCard(game, cardId, hiddenByPlayer);
+      const next = discardCard(game, cardId);
       if (next === game) return;
       setGame(next);
       resetInteraction();
@@ -672,7 +686,7 @@ export default function TongItsArena() {
         setCurtain(true);
       }
     },
-    [game, hand, hiddenByPlayer, interactive, isActPhase, mode, online, resetInteraction, sendGame],
+    [game, hand, interactive, isActPhase, mode, online, resetInteraction, sendGame],
   );
 
   const handleSapawCard = useCallback(
@@ -700,12 +714,12 @@ export default function TongItsArena() {
 
   const handleFight = useCallback(() => {
     if (!canFight) return;
-    const next = fight(game, game.turn, hiddenByPlayer);
+    const next = fight(game, game.turn);
     if (next === game) return;
     setGame(next);
     resetInteraction();
     if (online) sendGame(next);
-  }, [canFight, game, online, resetInteraction, sendGame, hiddenByPlayer]);
+  }, [canFight, game, online, resetInteraction, sendGame]);
 
   const handleMeldClick = useCallback(
     (meld: ExposedMeld) => {
@@ -766,41 +780,18 @@ export default function TongItsArena() {
 
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      // Auto Tong-its: if the bot's hand has no deadwood (all cards are in
-      // hidden Bahay groups), lay them down automatically.
-      const hiddenIds = (hiddenGroupsByPlayer.P2 ?? []).flat();
-      const botHand = game.hands.P2;
-      const nonHidden = botHand.filter((card) => !hiddenIds.includes(card.id));
-      const groups = hiddenGroupsByPlayer.P2 ?? [];
-      if (
-        game.turn === "P2" &&
-        botHand.length > 0 &&
-        nonHidden.length === 0 &&
-        groups.length > 0
-      ) {
-        let current = game;
-        for (const group of groups) {
-          if (current.status.kind !== "playing" || current.turn !== "P2") break;
-          const ids = group.filter((id) =>
-            current.hands.P2.some((card) => card.id === id),
-          );
-          if (ids.length < 3) continue;
-          const next = layBahay(current, ids);
-          if (next === current) continue;
-          current = next;
-        }
-        if (current !== game) {
-          if (cancelled) return;
-          setGame(current);
-          setHiddenGroupsByPlayer((prev) => ({ ...prev, P2: [] }));
-          return;
-        }
+      // Auto Tong-its: if the bot's whole hand fits hidden Bahay, lay it down.
+      const withMelds = layAllHiddenMelds(game, "P2");
+      if (withMelds !== game) {
+        if (cancelled) return;
+        setGame(withMelds);
+        return;
       }
 
       const action = chooseAiAction(game);
       if (cancelled) return;
       if (action) {
-        const next = runAiAction(game, action, hiddenByPlayer);
+        const next = runAiAction(game, action);
         if (next !== game) {
           setGame(next);
           return;
@@ -814,9 +805,7 @@ export default function TongItsArena() {
         return;
       }
       if (game.phase === "act" && game.hands[game.turn].length > 0) {
-        setGame(
-          discardCard(game, game.hands[game.turn][0].id, hiddenByPlayer),
-        );
+        setGame(discardCard(game, game.hands[game.turn][0].id));
       }
     }, 720 + Math.random() * 480);
 
@@ -824,40 +813,24 @@ export default function TongItsArena() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [game, mode, hiddenByPlayer, hiddenGroupsByPlayer]);
+  }, [game, mode]);
 
-  // Auto Tong-its for the human player: if every remaining card is part of a
-  // hidden Bahay, lay them all down automatically.
+  // Auto Tong-its for the human player: if every card in hand fits a hidden
+  // Bahay, lay them all down automatically. Leftover cards stay deadwood.
   useEffect(() => {
     if (!playing || !interactive) return;
-    const hiddenIds = (hiddenGroupsByPlayer[game.turn] ?? []).flat();
-    const hand = game.hands[game.turn];
-    const nonHidden = hand.filter((card) => !hiddenIds.includes(card.id));
-    const groups = hiddenGroupsByPlayer[game.turn] ?? [];
-    if (hand.length === 0 || nonHidden.length > 0 || groups.length === 0) return;
-
-    let current = game;
-    for (const group of groups) {
-      if (current.status.kind !== "playing") break;
-      const ids = group.filter((id) =>
-        current.hands[game.turn].some((card) => card.id === id),
-      );
-      if (ids.length < 3) continue;
-      const next = layBahay(current, ids);
-      if (next === current) continue;
-      current = next;
-    }
-    if (current === game) return;
-
     const turn = game.turn;
+    const next = layAllHiddenMelds(game, turn);
+    if (next === game) return;
+
     const timer = window.setTimeout(() => {
-      setGame(current);
+      setGame(next);
       resetInteraction();
-      if (online) sendGame(current);
+      if (online) sendGame(next);
       setHiddenGroupsByPlayer((prev) => ({ ...prev, [turn]: [] }));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [game, hiddenGroupsByPlayer, interactive, online, playing, resetInteraction, sendGame]);
+  }, [game, interactive, online, playing, resetInteraction, sendGame]);
 
   // Arcade callouts are derived from the last action, so no effect has to
   // synchronously flip state. A timer only marks the banner as dismissed.
@@ -998,9 +971,11 @@ export default function TongItsArena() {
         ? "The bot is choosing its move."
         : "Reveal your hand to continue."
       : isDrawPhase
-        ? top
-          ? "Draw from the stockpile, or Chow! the top discard if it fits."
-          : "Turn 1: draw from the stockpile to open the round."
+        ? viewerHasExposedBahay && viewerFightBlocked
+          ? "Your Bahay was sapawed — you cannot call Fight this turn."
+          : top
+            ? "Draw from the stockpile, or Chow! the top discard if it fits."
+            : "Turn 1: draw from the stockpile to open the round."
         : "Select 3+ for Bahay, or select cards then click an exposed Bahay to Sapaw.";
 
   const renderMeld = (meld: ExposedMeld) => {
@@ -1582,7 +1557,12 @@ export default function TongItsArena() {
                   {selectedCards.length} selected
                 </p>
               </div>
-              <div className="mt-2 grid grid-cols-3 gap-1">
+              <div
+                className={[
+                  "mt-2 grid gap-1",
+                  viewerHasExposedBahay ? "grid-cols-3" : "grid-cols-2",
+                ].join(" ")}
+              >
                 <ActionButton
                   label="Bahay!"
                   icon={<Home className="h-3.5 w-3.5" aria-hidden />}
@@ -1595,12 +1575,18 @@ export default function TongItsArena() {
                   enabled={canBahay}
                   onClick={handleHideGroup}
                 />
-                <ActionButton
-                  label="Fight"
-                  icon={<Swords className="h-3.5 w-3.5" aria-hidden />}
-                  enabled={canFight}
-                  onClick={handleFight}
-                />
+                {viewerHasExposedBahay && (
+                  <ActionButton
+                    label="Fight"
+                    sublabel={
+                      viewerFightBlocked ? "Sapawed — can't fight" : undefined
+                    }
+                    blocked={viewerFightBlocked}
+                    icon={<Swords className="h-3.5 w-3.5" aria-hidden />}
+                    enabled={canFight}
+                    onClick={handleFight}
+                  />
+                )}
               </div>
               <p className="mt-2 font-mono text-[8px] uppercase leading-relaxed tracking-[0.1em] text-paper/40">
                 {handHint}

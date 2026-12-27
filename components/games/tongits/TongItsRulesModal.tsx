@@ -270,10 +270,13 @@ export default function TongItsRulesModal({
                   Fight — call a draw
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-ink/65">
-                  At the start of your turn, before drawing, a player who has
-                  laid at least one Bahay may call Fight. Both hands&rsquo;
-                  deadwood are compared; lowest total wins. If the totals are
-                  the same, the player who did not call Fight wins.
+                  At the start of your turn, before drawing, a player with an
+                  exposed Bahay may call Fight. If an opponent sapaws that
+                  Bahay, you cannot fight on your next turn only; the next
+                  rotation clears it. Both hands&rsquo; deadwood are compared;
+                  lowest total wins. Hand cards that form a hidden Bahay do not
+                  count as deadwood. If the totals are the same, the player who
+                  did not call Fight wins.
                 </p>
               </div>
             </section>
