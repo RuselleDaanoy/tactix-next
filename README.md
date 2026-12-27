@@ -121,19 +121,21 @@ short-lived tokens.
   accept cards at either end; sets stop at four. You can select and Sapaw
   multiple cards at once.
 - **Sapaw effect:** if you Sapaw on the opponent's Bahay, that opponent cannot
-  call Fight for the rest of the round.
+  call Fight on their next turn only. The next rotation clears the block.
 - **Turn order:** draw or Chow, then lay Bahay or Sapaw, then discard exactly one
   card.
-- **TONG-ITS!:** empty your hand through Bahay, Sapaw or the final discard to win
-  the round.
+- **TONG-ITS!:** empty your hand through Bahay, Sapaw or the final discard to
+  win the round. If every card left in hand forms a hidden Bahay at showdown,
+  that is also an automatic Tong-its. Leftover cards that do not form a Bahay
+  count as deadwood.
 - **Fight:** at the start of your turn, before drawing, you may call Fight if you
-  have laid a Bahay. All active hands' deadwood are compared; lowest total wins.
+  have an exposed Bahay and it was not sapawed this rotation. All active hands' deadwood are compared; lowest total wins.
   If the totals are equal, the player who called Fight loses. A **FIGHT!** banner
   shows before the deadwood counts.
 - **Deadwood:** if the stock empties with no Tong-its, count the cards left in
   hand. Lowest total wins; a tie goes to the player who drew the last stock card.
-- **Hidden Bahay:** grouped hand cards stay in hand but are excluded from
-  deadwood.
+- **Hidden Bahay:** hand cards that form a legal Bahay stay in hand but are
+  excluded from deadwood automatically.
 
 ### How to play
 

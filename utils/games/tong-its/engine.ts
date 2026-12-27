@@ -22,6 +22,7 @@ import {
 import {
   canExtendMeld,
   classifyMeld,
+  findBestMelds,
   meldId,
   type ExposedMeld,
   type MeldKind,
@@ -41,7 +42,7 @@ export type TongItsStatus =
   | {
       kind: "tongits";
       winner: Player;
-      via: "bahay" | "sapaw" | "chow" | "discard";
+      via: "bahay" | "sapaw" | "chow" | "discard" | "hidden";
     }
   | {
       kind: "deadwood";
@@ -108,66 +109,6 @@ export function createGame(
   };
 }
 
-/**
- * Re-applies a player's hidden Bahay cards to an already-finished deadwood
- * round. Used by online clients to fold their own private hidden groups
- * into a deadwood result that another client computed without knowing them.
- * Idempotent: a player whose hidden cards are already excluded is unchanged.
- */
-export function adjustDeadwoodHidden(
-  game: TongItsGame,
-  player: Player,
-  hiddenIds: readonly string[],
-): TongItsGame {
-  if (game.status.kind !== "deadwood") return game;
-
-  const hiddenSet = new Set(hiddenIds);
-  const newCards = game.hands[player].filter(
-    (card) => !hiddenSet.has(card.id),
-  );
-  const newDw = deadwoodFor(newCards);
-  const other = opponent(player);
-  const otherTotal = game.status.deadwood[other].total;
-
-  const originalWinner = game.status.winner;
-  let winner = originalWinner;
-  let tie = game.status.tie;
-  if (newDw.total < otherTotal) {
-    winner = player;
-    tie = false;
-  } else if (newDw.total > otherTotal) {
-    winner = other;
-    tie = false;
-  } else {
-    tie = true;
-    winner =
-      game.lastEvent?.kind === "fight"
-        ? opponent(game.lastEvent.by)
-        : game.status.drawnLastBy;
-  }
-
-  // Keep the series tally in sync when the hidden Bahay flips the round.
-  let scores = game.scores;
-  if (winner !== originalWinner) {
-    scores = {
-      ...game.scores,
-      [originalWinner]: Math.max(0, game.scores[originalWinner] - 1),
-      [winner]: game.scores[winner] + 1,
-    };
-  }
-
-  return {
-    ...game,
-    scores,
-    status: {
-      ...game.status,
-      deadwood: { ...game.status.deadwood, [player]: newDw },
-      winner,
-      tie,
-    },
-  };
-}
-
 export function topDiscard(game: TongItsGame): Card | null {
   return game.discards.length === 0
     ? null
@@ -180,6 +121,34 @@ export function deadwoodFor(cards: readonly Card[]): Deadwood {
     cards: sorted,
     total: sorted.reduce((sum, card) => sum + card.rank, 0),
   };
+}
+
+/** Hand cards that form legal melds are hidden Bahay, not deadwood. */
+export function deadwoodWithHidden(cards: readonly Card[]): Deadwood {
+  const hidden = new Set(
+    findBestMelds(cards)
+      .flat()
+      .map((card) => card.id),
+  );
+  return deadwoodFor(cards.filter((card) => !hidden.has(card.id)));
+}
+
+/** True when the player has at least one face-up Bahay on the table. */
+export function hasExposedBahay(game: TongItsGame, player: Player): boolean {
+  return game.melds.some((meld) => meld.owner === player);
+}
+
+/** A hand with zero deadwood left in it is an automatic Tong-its. */
+function noDeadwoodStatus(
+  game: TongItsGame,
+  deadwood: Record<Player, Deadwood>,
+  winner: Player,
+  fallback: FinishedStatus,
+): FinishedStatus {
+  if (deadwood[winner].total === 0 && game.hands[winner].length > 0) {
+    return { kind: "tongits", winner, via: "hidden" };
+  }
+  return fallback;
 }
 
 /** Melds that the current player's opponent can have the top discard chowed onto. */
@@ -352,11 +321,18 @@ export function chow(
     meld.id === target.id ? { ...meld, cards } : meld,
   );
 
+  // Overlapping the opponent's Bahay also blocks that owner from calling Fight.
+  const fightBlocked =
+    target.owner !== game.turn
+      ? { ...game.fightBlocked, [target.owner]: true }
+      : game.fightBlocked;
+
   const next: TongItsGame = {
     ...game,
     discards: game.discards.slice(0, -1),
     melds,
     phase: "act",
+    fightBlocked,
   };
 
   return withEvent(next, "chow", game.turn);
@@ -456,27 +432,20 @@ export function laySapaw(
 
 /**
  * Fight (Challenge/Draw): ends the round immediately by deadwood comparison.
- * Only a player who has opened at least one Bahay may call it, and only at
- * the start of their turn, before drawing.
+ * Only a player with an exposed Bahay may call it, only at the start of their
+ * turn, and not while a Sapaw block from this rotation is still active.
  */
 export function fight(
   game: TongItsGame,
   player: Player = game.turn,
-  hiddenByPlayer?: Partial<Record<Player, readonly string[]>>,
 ): TongItsGame {
   if (!isPlaying(game) || game.phase !== "draw") return game;
   if (game.fightBlocked?.[player]) return game;
+  if (!hasExposedBahay(game, player)) return game;
 
-  const hasBahay = (entry: Player): boolean =>
-    game.melds.some((meld) => meld.owner === entry) ||
-    (hiddenByPlayer?.[entry]?.length ?? 0) > 0;
-  if (!hasBahay(player)) return game;
-
-  const hiddenIds = (entry: Player): Set<string> =>
-    new Set(hiddenByPlayer?.[entry] ?? []);
   const deadwood: Record<Player, Deadwood> = {
-    P1: deadwoodFor(game.hands.P1.filter((card) => !hiddenIds("P1").has(card.id))),
-    P2: deadwoodFor(game.hands.P2.filter((card) => !hiddenIds("P2").has(card.id))),
+    P1: deadwoodWithHidden(game.hands.P1),
+    P2: deadwoodWithHidden(game.hands.P2),
   };
 
   // Compare both hands. On a tie, the player who called Fight loses.
@@ -488,13 +457,18 @@ export function fight(
       : "P2";
 
   const drawnLastBy = game.lastStockDrawBy ?? player;
-  const status: Extract<TongItsStatus, { kind: "deadwood" }> = {
-    kind: "deadwood",
-    winner,
-    tie: tied,
+  const status = noDeadwoodStatus(
+    game,
     deadwood,
-    drawnLastBy,
-  };
+    winner,
+    {
+      kind: "deadwood",
+      winner,
+      tie: tied,
+      deadwood,
+      drawnLastBy,
+    },
+  );
   const finished = finishRound(game, status);
   return withEvent(finished, "fight", player);
 }
@@ -504,7 +478,6 @@ export function fight(
 export function discardCard(
   game: TongItsGame,
   cardId: string,
-  hiddenByPlayer?: Partial<Record<Player, readonly string[]>>,
 ): TongItsGame {
   if (!isPlaying(game) || game.phase !== "act") return game;
 
@@ -531,15 +504,9 @@ export function discardCard(
 
   // Stockpile exhausted and no Tong-its: lowest deadwood wins the round.
   if (game.stock.length === 0) {
-    const hiddenIds = (entry: Player): Set<string> =>
-      new Set(hiddenByPlayer?.[entry] ?? []);
     const deadwood: Record<Player, Deadwood> = {
-      P1: deadwoodFor(
-        base.hands.P1.filter((card) => !hiddenIds("P1").has(card.id)),
-      ),
-      P2: deadwoodFor(
-        base.hands.P2.filter((card) => !hiddenIds("P2").has(card.id)),
-      ),
+      P1: deadwoodWithHidden(base.hands.P1),
+      P2: deadwoodWithHidden(base.hands.P2),
     };
     const drawnLastBy = game.lastStockDrawBy ?? game.turn;
     const tie = deadwood.P1.total === deadwood.P2.total;
@@ -549,20 +516,27 @@ export function discardCard(
         ? "P1"
         : "P2";
 
-    const finished = finishRound(base, {
+    const status = noDeadwoodStatus(base, deadwood, winner, {
       kind: "deadwood",
       winner,
       tie,
       deadwood,
       drawnLastBy,
     });
+    const finished = finishRound(base, status);
     return withEvent(finished, "discard", game.turn);
   }
 
+  // The Sapaw block only covers the blocked player's current rotation.
+  const fightBlocked = {
+    ...(game.fightBlocked ?? { P1: false, P2: false }),
+    [game.turn]: false,
+  };
   const next: TongItsGame = {
     ...base,
     turn: opponent(game.turn),
     phase: "draw",
+    fightBlocked,
   };
 
   return withEvent(next, "discard", game.turn);

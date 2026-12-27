@@ -30,6 +30,7 @@ const VIA_TEXT: Record<
   sapaw: "Emptied their hand with a Sapaw",
   chow: "Emptied their hand on a Chow",
   discard: "Emptied their hand on the final discard",
+  hidden: "No deadwood left — every hand card is hidden Bahay",
 };
 
 function DeadwoodColumn({
